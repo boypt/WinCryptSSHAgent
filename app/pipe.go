@@ -3,48 +3,128 @@ package app
 import (
 	"context"
 	"fmt"
+	"io"
+	"net"
+	"sync"
+
 	"github.com/Microsoft/go-winio"
 	"github.com/buptczq/WinCryptSSHAgent/utils"
-	"io"
-	"sync"
 )
 
 type NamedPipe struct {
-	running bool
+	mu             sync.RWMutex
+	primaryRunning bool
+	compatRunning  bool
+}
+
+type namedPipeListener struct {
+	name     string
+	listener net.Listener
 }
 
 func (s *NamedPipe) Run(ctx context.Context, handler func(conn io.ReadWriteCloser)) error {
-	var cfg = &winio.PipeConfig{}
-	pipe, err := winio.ListenPipe(NAMED_PIPE, cfg)
-	if err != nil {
-		return err
+	listeners := make([]namedPipeListener, 0, 2)
+
+	primaryListener, primaryErr := winio.ListenPipe(NAMED_PIPE, &winio.PipeConfig{})
+	if primaryErr == nil {
+		listeners = append(listeners, namedPipeListener{name: NAMED_PIPE, listener: primaryListener})
 	}
 
-	s.running = true
-	defer pipe.Close()
+	if compatListener, err := winio.ListenPipe(COMPAT_NAMED_PIPE, &winio.PipeConfig{}); err == nil {
+		listeners = append(listeners, namedPipeListener{name: COMPAT_NAMED_PIPE, listener: compatListener})
+	}
 
-	wg := new(sync.WaitGroup)
-	// context cancelled
-	go func() {
-		<-ctx.Done()
-		pipe.Close()
-		wg.Wait()
-	}()
-	// loop
+	if primaryErr != nil && len(listeners) == 0 {
+		return fmt.Errorf("%s: %w", NAMED_PIPE, primaryErr)
+	}
+
+	for _, pipe := range listeners {
+		s.setEndpointRunning(pipe.name, true)
+	}
+
+	handlerWG := new(sync.WaitGroup)
+	listenerWG := new(sync.WaitGroup)
+	for _, pipe := range listeners {
+		listenerWG.Add(1)
+		go func(pipe namedPipeListener) {
+			defer listenerWG.Done()
+			s.serve(ctx, pipe, handler, handlerWG)
+		}(pipe)
+	}
+
+	if primaryErr != nil {
+		utils.MessageBox(
+			"Named Pipe Warning:",
+			fmt.Sprintf("Could not listen on the primary endpoint %s:\n%s\n\nOther agent transports will continue running.", NAMED_PIPE, primaryErr),
+			utils.MB_ICONWARNING,
+		)
+	}
+
+	<-ctx.Done()
+	for _, pipe := range listeners {
+		_ = pipe.listener.Close()
+	}
+	listenerWG.Wait()
+	handlerWG.Wait()
+	return nil
+}
+
+func (s *NamedPipe) serve(
+	ctx context.Context,
+	pipe namedPipeListener,
+	handler func(conn io.ReadWriteCloser),
+	handlerWG *sync.WaitGroup,
+) {
+	defer pipe.listener.Close()
+	defer s.setEndpointRunning(pipe.name, false)
+
 	for {
-		conn, err := pipe.Accept()
+		conn, err := pipe.listener.Accept()
 		if err != nil {
-			if err != winio.ErrPipeListenerClosed && ctx.Err() == nil {
-				return err
+			if pipe.name == NAMED_PIPE && ctx.Err() == nil {
+				s.setEndpointRunning(pipe.name, false)
+				message := fmt.Sprintf("The primary endpoint %s stopped unexpectedly:\n%s", NAMED_PIPE, err)
+				if s.activeEndpoint() == COMPAT_NAMED_PIPE {
+					message += "\n\nThe compatibility endpoint remains available."
+				} else {
+					message += "\n\nThe named pipe agent is unavailable."
+				}
+				utils.MessageBox("Named Pipe Warning:", message, utils.MB_ICONWARNING)
 			}
-			return nil
+			return
 		}
-		wg.Add(1)
-		go func() {
+
+		handlerWG.Add(1)
+		go func(conn io.ReadWriteCloser) {
+			defer handlerWG.Done()
 			handler(conn)
-			wg.Done()
-		}()
+		}(conn)
 	}
+}
+
+func (s *NamedPipe) setEndpointRunning(endpoint string, running bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	switch endpoint {
+	case NAMED_PIPE:
+		s.primaryRunning = running
+	case COMPAT_NAMED_PIPE:
+		s.compatRunning = running
+	}
+}
+
+func (s *NamedPipe) activeEndpoint() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	if s.primaryRunning {
+		return NAMED_PIPE
+	}
+	if s.compatRunning {
+		return COMPAT_NAMED_PIPE
+	}
+	return ""
 }
 
 func (*NamedPipe) AppId() AppId {
@@ -58,10 +138,29 @@ func (s *NamedPipe) Menu(register func(id AppId, name string, handler func())) {
 }
 
 func (s *NamedPipe) onClick() {
-	if s.running {
-		help := fmt.Sprintf(`set SSH_AUTH_SOCK=%s`, NAMED_PIPE)
-		if utils.MessageBox(s.AppId().FullName()+" (OK to copy):", help, utils.MB_OKCANCEL) == utils.IDOK {
-			utils.SetClipBoard(help)
+	if pipe := s.activeEndpoint(); pipe != "" {
+		command := fmt.Sprintf(`set SSH_AUTH_SOCK=%s`, pipe)
+		message := fmt.Sprintf(
+			"Set the current Windows user's SSH_AUTH_SOCK to:\n%s\n\nYes: save for this user\nNo: copy a command for this terminal\nCancel: do nothing",
+			pipe,
+		)
+		if pipe == COMPAT_NAMED_PIPE {
+			message = "Primary endpoint unavailable; using the compatibility endpoint.\n\n" + message
+		}
+		switch utils.MessageBox(s.AppId().FullName()+" — SSH_AUTH_SOCK", message, utils.MB_YESNOCANCEL|utils.MB_ICONQUESTION) {
+		case utils.IDYES:
+			if err := utils.SetUserEnvironmentVariable("SSH_AUTH_SOCK", pipe); err != nil {
+				utils.MessageBox("Environment Error:", err.Error(), utils.MB_ICONERROR)
+				return
+			}
+			utils.MessageBox(
+				"Environment Updated:",
+				"SSH_AUTH_SOCK was saved for the current Windows user. Restart already-open terminals and SSH clients to pick up the new value.",
+				utils.MB_ICONINFORMATION,
+			)
+		case utils.IDNO:
+			utils.SetClipBoard(command)
+			utils.MessageBox("Copied:", "The command was copied to the clipboard.", utils.MB_ICONINFORMATION)
 		}
 	} else {
 		utils.MessageBox("Error:", s.AppId().String()+" agent doesn't work!", utils.MB_ICONWARNING)
@@ -69,9 +168,13 @@ func (s *NamedPipe) onClick() {
 }
 
 func (s *NamedPipe) onClickSC() {
-	if s.running {
-		help := fmt.Sprintf(`setx "VANDYKE_SSH_AUTH_SOCK" "%s"`, NAMED_PIPE)
-		if utils.MessageBox(s.AppId().FullName()+" (OK to copy):", help, utils.MB_OKCANCEL) == utils.IDOK {
+	if pipe := s.activeEndpoint(); pipe != "" {
+		help := fmt.Sprintf(`setx "VANDYKE_SSH_AUTH_SOCK" "%s"`, pipe)
+		message := help
+		if pipe == COMPAT_NAMED_PIPE {
+			message = "Primary endpoint unavailable; using the compatibility endpoint.\n\n" + help
+		}
+		if utils.MessageBox(s.AppId().FullName()+" (OK to copy):", message, utils.MB_OKCANCEL) == utils.IDOK {
 			utils.SetClipBoard(help)
 		}
 	} else {
