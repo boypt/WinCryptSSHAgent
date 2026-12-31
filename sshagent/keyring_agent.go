@@ -3,7 +3,6 @@ package sshagent
 import (
 	"bytes"
 	"encoding/base64"
-	"errors"
 	"fmt"
 	"github.com/buptczq/WinCryptSSHAgent/utils"
 	"golang.org/x/crypto/ssh"
@@ -38,7 +37,7 @@ func (s *KeyRingAgent) SignWithSource(key ssh.PublicKey, data []byte, flags agen
 		// Don't prompt for a key this backend doesn't hold: the wrapped agent
 		// may hold it in another backend (e.g. the cert-store CAPI agent), which
 		// would otherwise pop a spurious confirmation dialog per sign request.
-		return nil, errors.New("not found")
+		return nil, ErrKeyNotFound
 	}
 
 	// 签名确认 / signing confirmation gate

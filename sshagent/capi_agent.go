@@ -3,7 +3,6 @@ package sshagent
 import (
 	"bytes"
 	"crypto/rand"
-	"errors"
 	"fmt"
 	"github.com/buptczq/WinCryptSSHAgent/capi"
 	"github.com/buptczq/WinCryptSSHAgent/utils"
@@ -160,7 +159,7 @@ func (s *CAPIAgent) SignWithSource(key ssh.PublicKey, data []byte, flags agent.S
 
 	if s.keys == nil {
 		if err := s.loadCerts(); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w: %v", ErrKeyNotFound, err)
 		}
 	}
 
@@ -173,7 +172,7 @@ func (s *CAPIAgent) SignWithSource(key ssh.PublicKey, data []byte, flags agent.S
 		}
 	}
 	if matched == nil {
-		return nil, errors.New("not found")
+		return nil, ErrKeyNotFound
 	}
 
 	// 签名确认 / signing confirmation gate

@@ -35,12 +35,16 @@ var (
 	agentBuildHash = ""
 )
 
+// upstreamAgent forwards to an existing agent on the legacy OpenSSH pipe when
+// this process cannot own that pipe itself.
+var upstreamAgent = sshagent.NewUpstreamAgent(app.COMPAT_NAMED_PIPE)
+
 var applications = []app.Application{
 	new(app.PubKeyView),
 	new(app.WSL),
 	new(app.VSock),
 	new(app.Cygwin),
-	new(app.NamedPipe),
+	&app.NamedPipe{Upstream: upstreamAgent},
 	new(app.Pageant),
 	new(app.XShell),
 }
@@ -177,12 +181,12 @@ func main() {
 		ag = sshagent.NewHVAgent()
 	} else if *disableCapi {
 		keyring = sshagent.NewKeyRingAgent()
-		ag = keyring
+		ag = sshagent.NewWrappedAgent(keyring, nil, upstreamAgent)
 	} else {
 		cag := new(sshagent.CAPIAgent)
 		defer cag.Close()
 		keyring = sshagent.NewKeyRingAgent()
-		ag = sshagent.NewWrappedAgent(keyring, []agent.Agent{agent.Agent(cag)})
+		ag = sshagent.NewWrappedAgent(keyring, []agent.Agent{agent.Agent(cag)}, upstreamAgent)
 	}
 	ctx = context.WithValue(ctx, "agent", ag)
 	ctx = context.WithValue(ctx, "hv", hvClient)

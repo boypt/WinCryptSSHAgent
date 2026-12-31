@@ -56,6 +56,8 @@ With all of these served by one running agent, this project is compatible with m
 
 This is a semi-breaking compatibility change. WinCryptSSHAgent now uses `\\.\pipe\wincrypt-ssh-agent` as its primary Windows OpenSSH endpoint. It also attempts to provide the previous `\\.\pipe\openssh-ssh-agent` endpoint for existing clients, but does not take over that pipe if another agent already owns it.
 
+If another agent (for example Windows OpenSSH's `ssh-agent`, or another WinCryptSSHAgent-compatible tool) already owns `\\.\pipe\openssh-ssh-agent`, WinCryptSSHAgent does not take that pipe over. Instead it lists that agent's keys alongside its own for every entry point, forwards signing requests for those keys to it, and still applies Manual Confirm before forwarding. Local keys take precedence over identical keys from the other agent.
+
 If a Windows SSH client should use WinCryptSSHAgent, use the tray menu's **Show WinSSH Settings** item and choose **Yes** to save `SSH_AUTH_SOCK` for the current Windows user. Choose **No** to copy a command that applies only to the current terminal. The saved setting is inherited by newly started applications; restart already-open terminals and SSH clients.
 
 ## Installing

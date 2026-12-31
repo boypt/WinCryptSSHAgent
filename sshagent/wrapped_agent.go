@@ -1,20 +1,30 @@
 package sshagent
 
 import (
+	"bytes"
+	"errors"
+
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 )
 
+// ErrKeyNotFound reports that a backend does not hold the requested key. Only
+// this error lets WrappedAgent fall through to the next backend; any other
+// signing error (denied confirmation, PIN failure, ...) is returned as-is.
+var ErrKeyNotFound = errors.New("not found")
+
 type WrappedAgent struct {
-	agents []agent.Agent
+	agents   []agent.Agent
+	upstream *UpstreamAgent
 }
 
-func NewWrappedAgent(defaultAgent agent.Agent, others []agent.Agent) *WrappedAgent {
+func NewWrappedAgent(defaultAgent agent.Agent, others []agent.Agent, upstream *UpstreamAgent) *WrappedAgent {
 	agents := []agent.Agent{defaultAgent}
 	agents = append(agents, others...)
 
 	return &WrappedAgent{
-		agents: agents,
+		agents:   agents,
+		upstream: upstream,
 	}
 }
 
@@ -30,7 +40,26 @@ func (a *WrappedAgent) List() ([]*agent.Key, error) {
 		allKeys = append(allKeys, keys...)
 	}
 
+	if a.upstream != nil {
+		if keys, err := a.upstream.List(); err == nil {
+			for _, key := range keys {
+				if !containsKeyBlob(allKeys, key.Blob) {
+					allKeys = append(allKeys, key)
+				}
+			}
+		}
+	}
+
 	return allKeys, nil
+}
+
+func containsKeyBlob(keys []*agent.Key, blob []byte) bool {
+	for _, key := range keys {
+		if bytes.Equal(key.Blob, blob) {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *WrappedAgent) Sign(key ssh.PublicKey, data []byte) (*ssh.Signature, error) {
@@ -42,8 +71,6 @@ func (a *WrappedAgent) SignWithFlags(key ssh.PublicKey, data []byte, flags agent
 }
 
 func (a *WrappedAgent) SignWithSource(key ssh.PublicKey, data []byte, flags agent.SignatureFlags, source string) (*ssh.Signature, error) {
-	var firstError error
-
 	for _, agent_ := range a.agents {
 		var sign *ssh.Signature
 		var err error
@@ -58,13 +85,15 @@ func (a *WrappedAgent) SignWithSource(key ssh.PublicKey, data []byte, flags agen
 		if err == nil {
 			return sign, nil
 		}
-
-		if firstError == nil {
-			firstError = err
+		if !errors.Is(err, ErrKeyNotFound) {
+			return nil, err
 		}
 	}
 
-	return nil, firstError
+	if a.upstream != nil {
+		return a.upstream.SignWithSource(key, data, flags, source)
+	}
+	return nil, ErrKeyNotFound
 }
 
 func (a *WrappedAgent) Add(key agent.AddedKey) error {

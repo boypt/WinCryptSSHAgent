@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/Microsoft/go-winio"
+	"github.com/buptczq/WinCryptSSHAgent/sshagent"
 	"github.com/buptczq/WinCryptSSHAgent/utils"
 )
 
@@ -15,6 +16,7 @@ type NamedPipe struct {
 	mu             sync.RWMutex
 	primaryRunning bool
 	compatRunning  bool
+	Upstream       *sshagent.UpstreamAgent
 }
 
 type namedPipeListener struct {
@@ -30,8 +32,11 @@ func (s *NamedPipe) Run(ctx context.Context, handler func(conn io.ReadWriteClose
 		listeners = append(listeners, namedPipeListener{name: NAMED_PIPE, listener: primaryListener})
 	}
 
-	if compatListener, err := winio.ListenPipe(COMPAT_NAMED_PIPE, &winio.PipeConfig{}); err == nil {
+	compatListener, compatErr := winio.ListenPipe(COMPAT_NAMED_PIPE, &winio.PipeConfig{})
+	if compatErr == nil {
 		listeners = append(listeners, namedPipeListener{name: COMPAT_NAMED_PIPE, listener: compatListener})
+	} else if s.Upstream != nil {
+		s.Upstream.Enable()
 	}
 
 	if primaryErr != nil && len(listeners) == 0 {
