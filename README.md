@@ -184,6 +184,7 @@ Run `WinCryptSSHAgent.exe -h` for the full list.
 | `-confirm` | Force Manual Confirm (same as `WCSA_CONFIRM=1`). |
 | `-disable-capi` | Serve only the in-memory keyring, skip the Windows Certificate Store. |
 | `-disable-pin-cache` | Clear the smart-card PIN cache after each operation. |
+| `-smart-card-logon-only` | Ignore Windows Certificate Store certificates that do not have both Client Authentication and Smart Card Logon EKUs. This only filters certificate-store keys; SSH private keys imported from files are unaffected. Useful when the store contains many certificates that are not used for smart-card logon. |
 
 ### Registry
 
