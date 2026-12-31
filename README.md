@@ -8,6 +8,8 @@
 - **Signing confirmation** — Manual/Auto mode per signing request, persisted across restarts.
 - **Source-tagged notifications** — toasts show the requesting transport with categorized icons.
 - **Windows ARM64 builds** — amd64 + arm64 binaries from `make`, versioned from Git tags.
+- **Windows OpenSSH pipe compatibility** — a WinCrypt-specific primary pipe plus the legacy OpenSSH pipe when available.
+- **Per-user agent setup** — save `SSH_AUTH_SOCK` for the current Windows user from the tray menu.
 - **Broader protocol support** — XShell Xagent compatibility (up to XShell 8 build 0119+, incl. agent forwarding), Hyper-V vsock, graceful shutdown.
 
 ## Introduction
@@ -50,6 +52,12 @@ With all of these served by one running agent, this project is compatible with m
 * MINGW
 * ...
 
+### Windows OpenSSH named-pipe change in v1.3.0
+
+This is a semi-breaking compatibility change. WinCryptSSHAgent now uses `\\.\pipe\wincrypt-ssh-agent` as its primary Windows OpenSSH endpoint. It also attempts to provide the previous `\\.\pipe\openssh-ssh-agent` endpoint for existing clients, but does not take over that pipe if another agent already owns it.
+
+If a Windows SSH client should use WinCryptSSHAgent, use the tray menu's **Show WinSSH Settings** item and choose **Yes** to save `SSH_AUTH_SOCK` for the current Windows user. Choose **No** to copy a command that applies only to the current terminal. The saved setting is inherited by newly started applications; restart already-open terminals and SSH clients.
+
 ## Installing
 
 ### Manually Install
@@ -65,6 +73,8 @@ Additionally, you may make a shortcut of this application to the startup folder.
 1. Start WinCryptSSHAgent
 2. Right-click the icon on your taskbar
 3. You can get necessary information by selecting your interesting item in the menu
+
+For Windows OpenSSH clients, **Show WinSSH Settings** can save the active named-pipe endpoint in the current user's `SSH_AUTH_SOCK` environment variable.
 
 Note: Some SSH clients using Pageant Protocol, e.g., Putty, XShell and Jetbrains, needn't any setting in system wide, thus you can't see Pageant in the menu.
 
@@ -156,7 +166,7 @@ At startup the agent auto-imports `~/.ssh/id_*` (excluding `*.pub` / `*.cert`) p
 | `WCSA_KEY_PASSPHRASE` | Single passphrase tried for all encrypted keys during auto-load (memory only, never logged); cleared from the environment after auto-load. |
 | `WCSA_CHECKSVR=1` | Before CAPI signing, warn if the Smart Card service is stopped and offer to start it. |
 | `WCSA_ASKPASS` | Helper program run to obtain a key passphrase during startup auto-load only; the helper inherits the agent's environment, and the variable is cleared after auto-load together with `WCSA_KEYS`/`WCSA_KEY_PASSPHRASE` so later manual imports use the built-in dialog. Modeled on OpenSSH `ssh-add`'s `SSH_ASKPASS`, but intentionally scoped to startup: its main purpose is non-interactive passphrase acquisition when the agent auto-imports keys at launch. |
-| `SSH_AUTH_SOCK` | Standard client-side variable pointing at the agent endpoint (named pipe, `wincrypt-cygwin.sock`, …); each tray menu shows the value to export. |
+| `SSH_AUTH_SOCK` | Client-side agent endpoint. **Show WinSSH Settings** can persist the active named-pipe endpoint for the current Windows user or copy a command for the current terminal. |
 
 ### Command-line flags
 
@@ -174,6 +184,7 @@ Run `WinCryptSSHAgent.exe -h` for the full list.
 | Key | Purpose |
 |---|---|
 | `HKCU\Software\WinCryptSSHAgent` → DWORD `ConfirmRequired` | Persisted confirm mode (`0` = Auto, `1` = Manual; absent = Auto). Written on every toggle, `-confirm`, or `WCSA_CONFIRM=1`. |
+| `HKCU\Environment` → `SSH_AUTH_SOCK` | Current-user agent endpoint saved from **Show WinSSH Settings**. New processes inherit it after the environment-change notification; restart already-open terminals and clients. |
 | `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Virtualization\GuestCommunicationServices\<service-GUID>` | Hyper-V guest service registration written by `-i` (requires admin). |
 
 ### Files
@@ -188,6 +199,7 @@ Remove the following:
 - Leftover socket files: `%USERPROFILE%\wincrypt-cygwin.sock` and `wincrypt-wsl.sock`.
 - `%USERPROFILE%\WCSA_DEBUG.log` (only exists with `WCSA_DEBUG=1`).
 - The settings key `HKCU\Software\WinCryptSSHAgent`.
+- Optionally remove `HKCU\Environment\SSH_AUTH_SOCK` if it points to a WinCryptSSHAgent pipe and you do not use it for another agent.
 - The `WinCryptSSHAgent` service subkey under the Hyper-V `GuestCommunicationServices` key (only if you ever ran `-i`; needs elevation).
 
 Or run it all at once in PowerShell:

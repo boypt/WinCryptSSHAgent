@@ -30,7 +30,7 @@ const agentTitle = "WinCrypt SSH Agent"
 
 // variables for buildtime inject
 var (
-	agentVersion   = "v1.1.9"
+	agentVersion   = "v1.3.0"
 	agentBuildTime = ""
 	agentBuildHash = ""
 )
