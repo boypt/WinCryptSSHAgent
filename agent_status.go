@@ -8,7 +8,8 @@ import (
 	"github.com/buptczq/WinCryptSSHAgent/utils"
 )
 
-// These actions belong to the Agent Status window, not the tray menu's app IDs.
+// Status rows reuse app.AppId for actions backed by registered app setup handlers.
+// These IDs are for status-only actions with no corresponding app setup handler.
 const (
 	statusSetupUpstreamPipe = 1001
 	statusSetupOpenSSHPipe  = 1002
@@ -43,7 +44,7 @@ func (s *agentStatus) rows() []utils.AgentStatusRow {
 		{
 			Name:     "WinCrypt Pipe",
 			Status:   namedPipeApp.EndpointStatus(app.NAMED_PIPE),
-			SetupID:  s.setupID(app.APP_WINSSH),
+			SetupID:  s.appSetupID(app.APP_WINSSH),
 			HelpText: `Primary Windows named-pipe endpoint: \\.\pipe\wincrypt-ssh-agent. Windows SSH clients use SSH_AUTH_SOCK to select it.`,
 		},
 		{
@@ -55,19 +56,19 @@ func (s *agentStatus) rows() []utils.AgentStatusRow {
 		{
 			Name:     "WSL1 Agent",
 			Status:   wslApp.Status(),
-			SetupID:  s.setupID(app.APP_WSL),
+			SetupID:  s.appSetupID(app.APP_WSL),
 			HelpText: `WSL1 connects through the per-user Unix-domain socket wincrypt-wsl.sock. Setup copies the SSH_AUTH_SOCK export command; a localhost TCP bridge is used if Unix sockets are unavailable.`,
 		},
 		{
 			Name:     "Cygwin Agent",
 			Status:   cygwinApp.Status(),
-			SetupID:  s.setupID(app.APP_CYGWIN),
+			SetupID:  s.appSetupID(app.APP_CYGWIN),
 			HelpText: `Cygwin and MSYS2 use the per-user wincrypt-cygwin.sock socket file, which points to a localhost TCP listener and includes the Cygwin socket handshake.`,
 		},
 		{
 			Name:     "Hyper-V / WSL2 Agent",
 			Status:   vsockApp.Status(),
-			SetupID:  s.setupID(app.APP_WSL2),
+			SetupID:  s.appSetupID(app.APP_WSL2),
 			HelpText: `Guests connect to the host over Hyper-V AF_VSOCK service 0x22223333. WSL2/Linux Setup provides a socat command that bridges a guest Unix socket to the service.`,
 		},
 		{
@@ -100,7 +101,7 @@ func (s *agentStatus) rows() []utils.AgentStatusRow {
 	}
 }
 
-func (s *agentStatus) setupID(id app.AppId) int {
+func (s *agentStatus) appSetupID(id app.AppId) int {
 	if s.menu.SetupHandler(id) == nil {
 		return 0
 	}
