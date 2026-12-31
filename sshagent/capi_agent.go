@@ -19,8 +19,9 @@ type sshKey struct {
 }
 
 type CAPIAgent struct {
-	mu   sync.Mutex
-	keys []*sshKey
+	mu                 sync.Mutex
+	keys               []*sshKey
+	SmartCardLogonOnly bool
 }
 
 func (s *CAPIAgent) close() (err error) {
@@ -65,7 +66,10 @@ func (s *CAPIAgent) loadCerts() (err error) {
 	s.keys = make([]*sshKey, 0, len(certs))
 
 	for _, cert := range certs {
-		if !FilterCertificateEKU(cert) {
+		if s.SmartCardLogonOnly && !FilterCertificateSmartCardLogon(cert) {
+			cert.Free()
+			continue
+		} else if !FilterCertificateEKU(cert) {
 			cert.Free()
 			continue
 		}
