@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v1.3.1
+
 ### Compatibility
 
 - When another agent already owns `\\.\pipe\openssh-ssh-agent`, its identities are merged into the shared agent and its signatures are forwarded to it. Every entry point (WSL, Cygwin, Pageant, XShell, Hyper-V, named pipes) gets these keys. Local keys take precedence, and private keys never leave the other agent.
