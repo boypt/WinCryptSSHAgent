@@ -20,8 +20,31 @@ type sshKey struct {
 
 type CAPIAgent struct {
 	mu                 sync.Mutex
+	restoreMu          sync.Mutex
+	restoreReady       chan struct{}
+	restoreStarted     bool
 	keys               []*sshKey
 	SmartCardLogonOnly bool
+	DisableAutoLoad    bool
+	autoLoadSuppressed bool
+	clearGeneration    uint64
+}
+
+func (s *CAPIAgent) PrepareSavedCertificateRestore() {
+	s.restoreMu.Lock()
+	if s.restoreReady == nil {
+		s.restoreReady = make(chan struct{})
+	}
+	s.restoreMu.Unlock()
+}
+
+func (s *CAPIAgent) waitForSavedCertificateRestore() {
+	s.restoreMu.Lock()
+	ready := s.restoreReady
+	s.restoreMu.Unlock()
+	if ready != nil {
+		<-ready
+	}
 }
 
 func (s *CAPIAgent) close() (err error) {
@@ -105,16 +128,23 @@ func (s *CAPIAgent) loadCerts() (err error) {
 	return
 }
 
+func (s *CAPIAgent) autoLoadEnabled() bool {
+	return !s.DisableAutoLoad && !s.autoLoadSuppressed
+}
+
 func (s *CAPIAgent) List() (keys []*agent.Key, err error) {
+	s.waitForSavedCertificateRestore()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if s.keys != nil {
+	if s.autoLoadEnabled() && s.keys != nil {
 		s.close()
 	}
-	err = s.loadCerts()
-	if err != nil {
-		return
+	if s.autoLoadEnabled() {
+		err = s.loadCerts()
+		if err != nil {
+			return
+		}
 	}
 	var ids []*agent.Key
 	for _, k := range s.keys {
@@ -125,6 +155,97 @@ func (s *CAPIAgent) List() (keys []*agent.Key, err error) {
 			Comment: k.comment})
 	}
 	return ids, nil
+}
+
+func (s *CAPIAgent) addCertificate(cert *capi.Certificate, persist bool) error {
+	if cert == nil {
+		return nil
+	}
+	keep := false
+	defer func() {
+		if !keep {
+			_ = cert.Free()
+		}
+	}()
+	if s.SmartCardLogonOnly && !FilterCertificateSmartCardLogon(cert) {
+		return fmt.Errorf("certificate is not valid for Smart Card Logon")
+	}
+	if !FilterCertificateEKU(cert) {
+		return fmt.Errorf("certificate is not valid for SSH authentication")
+	}
+	pub, err := ssh.NewPublicKey(cert.PublicKey)
+	if err != nil {
+		return err
+	}
+	var signer ssh.Signer
+	switch pub.Type() {
+	case ssh.KeyAlgoRSA:
+		signer = &rsaSigner{pub: pub, cert: cert}
+	case ssh.KeyAlgoECDSA256, ssh.KeyAlgoECDSA384, ssh.KeyAlgoECDSA521:
+		signer = &ecdsaSigner{pub: pub, cert: cert}
+	default:
+		return fmt.Errorf("unsupported Windows certificate key type: %s", pub.Type())
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, existing := range s.keys {
+		if !bytes.Equal(existing.signer.PublicKey().Marshal(), pub.Marshal()) {
+			continue
+		}
+		if persist {
+			_, err := saveCAPICertificate(cert)
+			return err
+		}
+		return nil
+	}
+	if persist {
+		if _, err := saveCAPICertificate(cert); err != nil {
+			return fmt.Errorf("save selected certificate: %w", err)
+		}
+	}
+
+	key := &sshKey{cert: cert, signer: signer, comment: certDisplayName(cert)}
+	s.keys = append(s.keys, key)
+	if keyWithCert, err := loadSSHCertificate(key); err == nil {
+		s.keys = append(s.keys, keyWithCert)
+	}
+	keep = true
+	return nil
+}
+
+// ImportCertificate opens the Windows Current User\\Personal picker and adds
+// only the certificate the user selects.
+func (s *CAPIAgent) ImportCertificate() error {
+	generation := SavedKeyGeneration()
+	cert, err := capi.SelectUserCertificate()
+	if err != nil || cert == nil {
+		return err
+	}
+	savedKeyOperationMu.Lock()
+	defer savedKeyOperationMu.Unlock()
+	if generation != savedKeyGeneration {
+		_ = cert.Free()
+		return fmt.Errorf("certificate import cancelled because saved keys were cleared")
+	}
+	return s.addCertificate(cert, true)
+}
+
+func (s *CAPIAgent) clearLoadedKeys() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.autoLoadSuppressed = true
+	s.clearGeneration++
+	return s.close()
+}
+
+// ClearLoadedKeys clears the in-memory certificate keys and prevents automatic
+// reloads until the next process start.
+func (s *CAPIAgent) ClearLoadedKeys() error {
+	savedKeyOperationMu.Lock()
+	defer savedKeyOperationMu.Unlock()
+	savedKeyGeneration++
+	return s.clearLoadedKeys()
 }
 
 func (s *CAPIAgent) Sign(key ssh.PublicKey, data []byte) (*ssh.Signature, error) {
@@ -150,6 +271,7 @@ func (s *CAPIAgent) SignWithFlags(key ssh.PublicKey, data []byte, flags agent.Si
 }
 
 func (s *CAPIAgent) SignWithSource(key ssh.PublicKey, data []byte, flags agent.SignatureFlags, source string) (*ssh.Signature, error) {
+	s.waitForSavedCertificateRestore()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -161,7 +283,7 @@ func (s *CAPIAgent) SignWithSource(key ssh.PublicKey, data []byte, flags agent.S
 		}
 	}
 
-	if s.keys == nil {
+	if s.keys == nil && s.autoLoadEnabled() {
 		if err := s.loadCerts(); err != nil {
 			return nil, err
 		}
@@ -181,12 +303,27 @@ func (s *CAPIAgent) SignWithSource(key ssh.PublicKey, data []byte, flags agent.S
 
 	// 签名确认 / signing confirmation gate
 	if utils.ConfirmRequired {
+		clearGeneration := s.clearGeneration
+		comment := matched.comment
+		fingerprint := ssh.FingerprintSHA256(matched.signer.PublicKey())
 		s.mu.Unlock()
-		fp := ssh.FingerprintSHA256(matched.signer.PublicKey())
-		ok := utils.ConfirmSign(matched.comment, fp, source)
+		ok := utils.ConfirmSign(comment, fingerprint, source)
 		s.mu.Lock()
 		if !ok {
 			return nil, fmt.Errorf("signing denied by user")
+		}
+		if clearGeneration != s.clearGeneration {
+			return nil, fmt.Errorf("key was cleared while signing confirmation was open")
+		}
+		matched = nil
+		for _, loadedKey := range s.keys {
+			if bytes.Equal(loadedKey.signer.PublicKey().Marshal(), wanted) {
+				matched = loadedKey
+				break
+			}
+		}
+		if matched == nil {
+			return nil, fmt.Errorf("key was removed while signing confirmation was open")
 		}
 	}
 

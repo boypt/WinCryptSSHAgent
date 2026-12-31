@@ -3,6 +3,7 @@ package sshagent
 import (
 	"bytes"
 	"errors"
+	"fmt"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
@@ -98,6 +99,22 @@ func (a *WrappedAgent) SignWithSource(key ssh.PublicKey, data []byte, flags agen
 
 func (a *WrappedAgent) Add(key agent.AddedKey) error {
 	return a.agents[0].Add(key)
+}
+
+func (a *WrappedAgent) AddWithSource(key agent.AddedKey, source string) error {
+	if notifier, ok := a.agents[0].(SourceNotifier); ok {
+		return notifier.AddWithSource(key, source)
+	}
+	return a.agents[0].Add(key)
+}
+
+func (a *WrappedAgent) ImportCertificate() error {
+	for _, backend := range a.agents {
+		if capiAgent, ok := backend.(*CAPIAgent); ok {
+			return capiAgent.ImportCertificate()
+		}
+	}
+	return fmt.Errorf("Windows certificate-store keys are disabled")
 }
 
 func (a *WrappedAgent) Remove(key ssh.PublicKey) error {

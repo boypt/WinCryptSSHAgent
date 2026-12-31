@@ -135,11 +135,13 @@ Use the **Auto Confirm** checkbox in the **Agent Status** window to change the m
 
 ### Key Auto-Load & Import
 
-At startup the agent auto-imports `~/.ssh/id_*` (excluding `*.pub` / `*.cert`) plus extra paths from `WCSA_KEYS` (separated by `;`); the tray menu `Import Key…` imports a chosen file with the same logic.
+At startup the agent auto-imports `~/.ssh/id_*` (excluding `*.pub` / `*.cert`) plus extra paths from `WCSA_KEYS` (separated by `;`). The tray menu can import a local private key with **Import Key…** or select a Windows certificate with **Add Windows Certificate Key…**.
 
 - Encrypted keys are tried with `WCSA_KEY_PASSPHRASE`, then the `WCSA_ASKPASS` helper (auto-load only), then a system password dialog; an entered passphrase is reused in memory for the remaining keys in the run.
 - Failures never block: decrypt failure shows a warning dialog, cancelled prompts and unreadable files are skipped with a toast.
 - `WCSA_KEYS`, `WCSA_KEY_PASSPHRASE` and `WCSA_ASKPASS` are honored only during startup auto-load and cleared from the process environment afterwards, so child processes never inherit them and manual imports always use the built-in dialog.
+- Manually imported file keys and selected Windows certificates are remembered for later starts. The registry stores file paths and SHA-256 certificate fingerprints, never private-key material.
+- `-disable-capi-autoload` or `WCSA_DISABLE_CAPI_AUTOLOAD=1` skips broad Windows Certificate Store discovery while still restoring certificates you selected manually. Automatic `~/.ssh` and `WCSA_KEYS` loading is unchanged.
 - PuTTY `.ppk` files are not supported — convert them with PuTTYgen to OpenSSH format first.
 
 ### Debug log
@@ -171,6 +173,7 @@ At startup the agent auto-imports `~/.ssh/id_*` (excluding `*.pub` / `*.cert`) p
 | `WCSA_KEYS` | Extra private-key files to auto-load, separated by `;` on Windows; cleared from the environment after auto-load. |
 | `WCSA_KEY_PASSPHRASE` | Single passphrase tried for all encrypted keys during auto-load (memory only, never logged); cleared from the environment after auto-load. |
 | `WCSA_CHECKSVR=1` | Before CAPI signing, warn if the Smart Card service is stopped and offer to start it. |
+| `WCSA_DISABLE_CAPI_AUTOLOAD=1` | Skip automatic Windows Certificate Store discovery; manually selected certificates are still restored. |
 | `WCSA_ASKPASS` | Helper program run to obtain a key passphrase during startup auto-load only; the helper inherits the agent's environment, and the variable is cleared after auto-load together with `WCSA_KEYS`/`WCSA_KEY_PASSPHRASE` so later manual imports use the built-in dialog. Modeled on OpenSSH `ssh-add`'s `SSH_ASKPASS`, but intentionally scoped to startup: its main purpose is non-interactive passphrase acquisition when the agent auto-imports keys at launch. |
 | `SSH_AUTH_SOCK`, `VANDYKE_SSH_AUTH_SOCK` | Windows OpenSSH and SecureCRT client endpoints. **Agent Status → WinCrypt Pipe → Setup** saves both for the current Windows user. |
 
@@ -183,6 +186,7 @@ Run `WinCryptSSHAgent.exe -h` for the full list.
 | `-i` | Install the Hyper-V guest communication service (requires elevation). |
 | `-confirm` | Force Manual Confirm (same as `WCSA_CONFIRM=1`). |
 | `-disable-capi` | Serve only the in-memory keyring, skip the Windows Certificate Store. |
+| `-disable-capi-autoload` | Skip automatic Windows Certificate Store discovery; restore only certificates selected with **Add Windows Certificate Key…**. Also enabled by `WCSA_DISABLE_CAPI_AUTOLOAD=1`. |
 | `-disable-pin-cache` | Clear the smart-card PIN cache after each operation. |
 | `-smart-card-logon-only` | Ignore Windows Certificate Store certificates that do not have both Client Authentication and Smart Card Logon EKUs. This only filters certificate-store keys; SSH private keys imported from files are unaffected. Useful when the store contains many certificates that are not used for smart-card logon. |
 
@@ -191,13 +195,15 @@ Run `WinCryptSSHAgent.exe -h` for the full list.
 | Key | Purpose |
 |---|---|
 | `HKCU\Software\WinCryptSSHAgent` → DWORD `ConfirmRequired` | Persisted confirm mode (`0` = Auto, `1` = Manual; absent = Auto). Written on every toggle, `-confirm`, or `WCSA_CONFIRM=1`. |
+| `HKCU\Software\WinCryptSSHAgent` → multi-string `SavedKeyFiles` | Paths of manually imported private-key files to restore at startup; private-key contents are not stored. |
+| `HKCU\Software\WinCryptSSHAgent` → multi-string `SavedCAPIKeyFingerprints` | SHA-256 fingerprints of manually selected Windows certificates to restore at startup. |
 | `HKCU\Software\WinCryptSSHAgent` → string `UpstreamPipe` | Optional upstream named pipe. An empty value restores automatic fallback to `\\.\pipe\openssh-ssh-agent` only when WinCryptSSHAgent cannot listen on it. |
 | `HKCU\Environment` → `SSH_AUTH_SOCK`, `VANDYKE_SSH_AUTH_SOCK` | Current-user endpoints saved from **Agent Status → WinCrypt Pipe → Setup**. New processes inherit them after the environment-change notification; restart already-open terminals and clients. |
 | `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Virtualization\GuestCommunicationServices\<service-GUID>` | Hyper-V guest service registration written by `-i` (requires admin). |
 
 ### Files
 
-- The binary lives wherever you put it (no installer). Socket files (`%USERPROFILE%\wincrypt-cygwin.sock`, `wincrypt-wsl.sock`) are created at startup and removed on exit; `%USERPROFILE%\WCSA_DEBUG.log` exists only with `WCSA_DEBUG=1`. Imported keys and passphrases live only in process memory and are never written to disk.
+- The binary lives wherever you put it (no installer). Socket files (`%USERPROFILE%\wincrypt-cygwin.sock`, `wincrypt-wsl.sock`) are created at startup and removed on exit; `%USERPROFILE%\WCSA_DEBUG.log` exists only with `WCSA_DEBUG=1`. Imported private-key contents and passphrases live only in process memory and are never written to disk.
 
 ### Complete uninstall
 

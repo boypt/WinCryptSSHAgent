@@ -10,6 +10,8 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -59,9 +61,26 @@ var applications = []app.Application{
 
 var installHVService = flag.Bool("i", false, "Install Hyper-V Guest Communication Services")
 var disableCapi = flag.Bool("disable-capi", false, "Disable Windows Crypto API")
+var disableCapiAutoload = flag.Bool("disable-capi-autoload", envBool("WCSA_DISABLE_CAPI_AUTOLOAD"), "Skip automatic Windows certificate-store discovery; restore selected certificates")
 var disablePINCache = flag.Bool("disable-pin-cache", false, "Clear the Smart Card PIN Cache after each operation")
 var confirmRequired = flag.Bool("confirm", false, "Require user confirmation before signing (or set WCSA_CONFIRM=1)")
 var smartCardLogonOnly = flag.Bool("smart-card-logon-only", false, "Only advertise Windows certificates with Client Authentication and Smart Card Logon EKUs")
+
+func envBool(name string) bool {
+	value := strings.ToLower(strings.TrimSpace(os.Getenv(name)))
+	if value == "" {
+		return false
+	}
+	if parsed, err := strconv.ParseBool(value); err == nil {
+		return parsed
+	}
+	switch value {
+	case "yes", "on":
+		return true
+	default:
+		return false
+	}
+}
 
 const setupUpstreamPipe = 1001
 
@@ -190,16 +209,24 @@ func main() {
 	// agent
 	var ag agent.Agent
 	var keyring *sshagent.KeyRingAgent
+	var capiAgent *sshagent.CAPIAgent
 	if hvClient {
 		ag = sshagent.NewHVAgent()
 	} else if *disableCapi {
 		keyring = sshagent.NewKeyRingAgent()
 		ag = sshagent.NewWrappedAgent(keyring, nil, upstreamAgent)
 	} else {
-		cag := &sshagent.CAPIAgent{SmartCardLogonOnly: *smartCardLogonOnly}
-		defer cag.Close()
+		capiAgent = &sshagent.CAPIAgent{
+			SmartCardLogonOnly: *smartCardLogonOnly,
+			DisableAutoLoad:    *disableCapiAutoload,
+		}
+		defer capiAgent.Close()
 		keyring = sshagent.NewKeyRingAgent()
-		ag = sshagent.NewWrappedAgent(keyring, []agent.Agent{agent.Agent(cag)}, upstreamAgent)
+		ag = sshagent.NewWrappedAgent(keyring, []agent.Agent{agent.Agent(capiAgent)}, upstreamAgent)
+	}
+	startupKeyGeneration := sshagent.SavedKeyGeneration()
+	if capiAgent != nil {
+		capiAgent.PrepareSavedCertificateRestore()
 	}
 	ctx = context.WithValue(ctx, "agent", ag)
 	ctx = context.WithValue(ctx, "hv", hvClient)
@@ -209,6 +236,13 @@ func main() {
 
 	// application
 	wg := new(sync.WaitGroup)
+	if capiAgent != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			capiAgent.RestoreSavedCertificates(startupKeyGeneration)
+		}()
+	}
 	for _, v := range applications {
 		wg.Add(1)
 		go func(application app.Application) {
@@ -404,9 +438,12 @@ func main() {
 	// and the Add above fails with "Unspecified error". Runs in background
 	// so passphrase helpers never block the tray menu.
 	if keyring != nil {
-		go sshagent.AutoLoadKeys(keyring)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sshagent.AutoLoadKeysForGeneration(keyring, startupKeyGeneration)
+		}()
 	}
-
 	// event
 	for {
 		select {

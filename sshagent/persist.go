@@ -1,0 +1,228 @@
+package sshagent
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"log"
+	"path/filepath"
+	"strings"
+	"sync"
+
+	"github.com/buptczq/WinCryptSSHAgent/capi"
+	"golang.org/x/sys/windows/registry"
+)
+
+const (
+	savedKeyFilesValue = "SavedKeyFiles"
+	savedCAPIKeysValue = "SavedCAPIKeyFingerprints"
+)
+
+var (
+	savedSourcesMu      sync.Mutex
+	savedKeyOperationMu sync.Mutex
+	savedKeyGeneration  uint64
+)
+
+// SavedKeyGeneration returns the current generation used to cancel key loads
+// and imports that began before a clear operation.
+func SavedKeyGeneration() uint64 {
+	savedKeyOperationMu.Lock()
+	defer savedKeyOperationMu.Unlock()
+	return savedKeyGeneration
+}
+
+func readSavedSources(valueName string) []string {
+	key, err := registry.OpenKey(
+		registry.CURRENT_USER,
+		`Software\WinCryptSSHAgent`,
+		registry.QUERY_VALUE,
+	)
+	if err != nil {
+		return nil
+	}
+	defer key.Close()
+	values, _, err := key.GetStringsValue(valueName)
+	if err != nil {
+		return nil
+	}
+	return values
+}
+
+func addSavedSource(valueName, value string) (bool, error) {
+	savedSourcesMu.Lock()
+	defer savedSourcesMu.Unlock()
+
+	key, _, err := registry.CreateKey(
+		registry.CURRENT_USER,
+		`Software\WinCryptSSHAgent`,
+		registry.SET_VALUE|registry.QUERY_VALUE,
+	)
+	if err != nil {
+		return false, err
+	}
+	defer key.Close()
+
+	values, _, err := key.GetStringsValue(valueName)
+	if err != nil && err != registry.ErrNotExist {
+		return false, err
+	}
+	for _, existing := range values {
+		if strings.EqualFold(existing, value) {
+			return false, nil
+		}
+	}
+	values = append(values, value)
+	if err := key.SetStringsValue(valueName, values); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func removeSavedSource(valueName, value string) error {
+	savedSourcesMu.Lock()
+	defer savedSourcesMu.Unlock()
+
+	key, err := registry.OpenKey(
+		registry.CURRENT_USER,
+		`Software\WinCryptSSHAgent`,
+		registry.SET_VALUE|registry.QUERY_VALUE,
+	)
+	if err == registry.ErrNotExist {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer key.Close()
+
+	values, _, err := key.GetStringsValue(valueName)
+	if err == registry.ErrNotExist {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	filtered := values[:0]
+	removed := false
+	for _, existing := range values {
+		if strings.EqualFold(existing, value) {
+			removed = true
+			continue
+		}
+		filtered = append(filtered, existing)
+	}
+	if !removed {
+		return nil
+	}
+	if len(filtered) == 0 {
+		if err := key.DeleteValue(valueName); err != nil && err != registry.ErrNotExist {
+			return err
+		}
+		return nil
+	}
+	return key.SetStringsValue(valueName, filtered)
+}
+
+func PersistKeyFile(path string) (bool, error) {
+	absolutePath, err := filepath.Abs(path)
+	if err != nil {
+		return false, err
+	}
+	return addSavedSource(savedKeyFilesValue, filepath.Clean(absolutePath))
+}
+
+func certificateFingerprint(cert *capi.Certificate) string {
+	fingerprint := sha256.Sum256(cert.Raw)
+	return strings.ToUpper(hex.EncodeToString(fingerprint[:]))
+}
+
+func saveCAPICertificate(cert *capi.Certificate) (bool, error) {
+	return addSavedSource(savedCAPIKeysValue, certificateFingerprint(cert))
+}
+
+func decodeCertificateFingerprints(values []string) [][sha256.Size]byte {
+	fingerprints := make([][sha256.Size]byte, 0, len(values))
+	for _, value := range values {
+		decoded, err := hex.DecodeString(strings.TrimSpace(value))
+		if err != nil || len(decoded) != sha256.Size {
+			continue
+		}
+		var fingerprint [sha256.Size]byte
+		copy(fingerprint[:], decoded)
+		fingerprints = append(fingerprints, fingerprint)
+	}
+	return fingerprints
+}
+
+func clearSavedKeySelectionsLocked() error {
+	key, err := registry.OpenKey(
+		registry.CURRENT_USER,
+		`Software\WinCryptSSHAgent`,
+		registry.SET_VALUE,
+	)
+	if err == registry.ErrNotExist {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer key.Close()
+
+	for _, name := range []string{savedKeyFilesValue, savedCAPIKeysValue} {
+		if err := key.DeleteValue(name); err != nil && err != registry.ErrNotExist {
+			return err
+		}
+	}
+	return nil
+}
+
+// RestoreSavedCertificates restores only certificates previously selected
+// from the Windows certificate picker.
+func (s *CAPIAgent) RestoreSavedCertificates(generation uint64) {
+	s.restoreMu.Lock()
+	if s.restoreStarted {
+		s.restoreMu.Unlock()
+		return
+	}
+	s.restoreStarted = true
+	ready := s.restoreReady
+	s.restoreMu.Unlock()
+	if ready != nil {
+		defer close(ready)
+	}
+
+	savedKeyOperationMu.Lock()
+	defer savedKeyOperationMu.Unlock()
+	if generation != savedKeyGeneration {
+		return
+	}
+
+	fingerprints := decodeCertificateFingerprints(readSavedSources(savedCAPIKeysValue))
+	if len(fingerprints) == 0 {
+		return
+	}
+	certs, err := capi.LoadUserCertsBySHA256(fingerprints)
+	if err != nil {
+		log.Printf("capi: restore selected certificates failed: %v", err)
+		return
+	}
+	for _, cert := range certs {
+		if err := s.addCertificate(cert, false); err != nil {
+			log.Printf("capi: restore selected certificate failed: %v", err)
+		}
+	}
+}
+
+func savedKeyGenerationChanged(generation uint64) bool {
+	savedKeyOperationMu.Lock()
+	defer savedKeyOperationMu.Unlock()
+	return savedKeyGeneration != generation
+}
+
+func validateSavedKeyGeneration(generation uint64) error {
+	if savedKeyGenerationChanged(generation) {
+		return fmt.Errorf("key operation cancelled because saved keys were cleared")
+	}
+	return nil
+}

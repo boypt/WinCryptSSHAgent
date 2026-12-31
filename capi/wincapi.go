@@ -1,6 +1,7 @@
 package capi
 
 import (
+	"crypto/sha256"
 	"crypto/x509"
 	"fmt"
 	"github.com/fullsailor/pkcs7"
@@ -38,9 +39,11 @@ var (
 	modncrypt                             = syscall.NewLazyDLL("ncrypt.dll")
 	procCryptSignMessage                  = modcrypt32.NewProc("CryptSignMessage")
 	procCertDuplicateCertificateContext   = modcrypt32.NewProc("CertDuplicateCertificateContext")
+	procCertFreeCertificateContext        = modcrypt32.NewProc("CertFreeCertificateContext")
 	procCertGetCertificateContextProperty = modcrypt32.NewProc("CertGetCertificateContextProperty")
 	procCryptAcquireCertificatePrivateKey = modcrypt32.NewProc("CryptAcquireCertificatePrivateKey")
 	procNCryptSetProperty                 = modncrypt.NewProc("NCryptSetProperty")
+	procCryptUIDlgSelectCertificate       = syscall.NewLazyDLL("cryptui.dll").NewProc("CryptUIDlgSelectCertificateFromStore")
 )
 
 var disablePINCache = true
@@ -105,20 +108,20 @@ func cryptSignMessage(para *cryptSignMessagePara, data []byte) (sign []byte, err
 	return result[:size], nil
 }
 
-func certDuplicateCertificateContext(context *syscall.CertContext) (uintptr, error) {
-	r0, _, e1 := syscall.Syscall(procCertDuplicateCertificateContext.Addr(), 1, uintptr(unsafe.Pointer(context)), 0, 0)
+func certDuplicateCertificateContext(context uintptr) (uintptr, error) {
+	r0, _, e1 := syscall.Syscall(procCertDuplicateCertificateContext.Addr(), 1, context, 0, 0)
 	if e1 != syscall.Errno(0) {
 		return 0, e1
 	}
 	return r0, nil
 }
 
-func certGetCertificateContextProperty(context *syscall.CertContext, dwPropId uint32) int {
+func certGetCertificateContextProperty(context uintptr, dwPropId uint32) int {
 	pvData := uint32(0)
 	pvDataPtr := uintptr(unsafe.Pointer(&pvData))
 	pcbData := uint32(4)
 	pcbDataPtr := uintptr(unsafe.Pointer(&pcbData))
-	r0, _, _ := syscall.Syscall6(procCertGetCertificateContextProperty.Addr(), 4, uintptr(unsafe.Pointer(context)), uintptr(dwPropId), pvDataPtr, pcbDataPtr, 0, 0)
+	r0, _, _ := syscall.Syscall6(procCertGetCertificateContextProperty.Addr(), 4, context, uintptr(dwPropId), pvDataPtr, pcbDataPtr, 0, 0)
 	return int(r0)
 }
 
@@ -189,12 +192,18 @@ type Certificate struct {
 }
 
 func (s *Certificate) Free() error {
-	return syscall.CertFreeCertificateContext((*syscall.CertContext)(unsafe.Pointer(s.certContext)))
+	result, _, callErr := procCertFreeCertificateContext.Call(s.certContext)
+	if result == 0 {
+		if callErr != syscall.Errno(0) {
+			return callErr
+		}
+		return fmt.Errorf("CertFreeCertificateContext failed")
+	}
+	return nil
 }
 
 func (s *Certificate) Copy() (*Certificate, error) {
-	context := (*syscall.CertContext)(unsafe.Pointer(s.certContext))
-	certContext, err := certDuplicateCertificateContext(context)
+	certContext, err := certDuplicateCertificateContext(s.certContext)
 	if err != nil {
 		return nil, err
 	}
@@ -202,6 +211,121 @@ func (s *Certificate) Copy() (*Certificate, error) {
 		certContext: certContext,
 		Certificate: s.Certificate,
 	}, nil
+}
+
+func certificateFromContext(context *syscall.CertContext) (*Certificate, error) {
+	if context == nil || context.EncodedCert == nil || context.Length == 0 {
+		return nil, fmt.Errorf("certificate context has no encoded certificate")
+	}
+	encoded := append([]byte(nil), unsafe.Slice(context.EncodedCert, int(context.Length))...)
+	parsed, err := x509.ParseCertificate(encoded)
+	if err != nil {
+		return nil, err
+	}
+	duplicate, err := certDuplicateCertificateContext(uintptr(unsafe.Pointer(context)))
+	if err != nil {
+		return nil, err
+	}
+	return &Certificate{
+		certContext: duplicate,
+		Certificate: parsed,
+	}, nil
+}
+
+// SelectUserCertificate opens the current user's Personal certificate picker.
+// The returned certificate context is owned by the caller and has a private key.
+func SelectUserCertificate() (*Certificate, error) {
+	const (
+		certStoreProvSystemA       = 9
+		certSystemStoreCurrentUser = 0x00010000
+		certStoreReadonlyFlag      = 0x00008000
+	)
+	storeName, err := syscall.BytePtrFromString("My")
+	if err != nil {
+		return nil, err
+	}
+	store, err := syscall.CertOpenStore(
+		certStoreProvSystemA,
+		0,
+		0,
+		certSystemStoreCurrentUser|certStoreReadonlyFlag,
+		uintptr(unsafe.Pointer(storeName)),
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer syscall.CertCloseStore(store, 0)
+
+	title, err := syscall.UTF16PtrFromString("Add Windows Certificate Key")
+	if err != nil {
+		return nil, err
+	}
+	description, err := syscall.UTF16PtrFromString(
+		"Select a certificate with a private key from Current User\\Personal.",
+	)
+	if err != nil {
+		return nil, err
+	}
+	selected, _, callErr := procCryptUIDlgSelectCertificate.Call(
+		uintptr(store),
+		0,
+		uintptr(unsafe.Pointer(title)),
+		uintptr(unsafe.Pointer(description)),
+		0,
+		0,
+		0,
+	)
+	if selected == 0 {
+		if callErr != syscall.Errno(0) {
+			return nil, callErr
+		}
+		return nil, nil
+	}
+	defer procCertFreeCertificateContext.Call(selected)
+
+	const certSHA256HashPropID = 107
+	var hashSize uint32
+	result, _, hashErr := procCertGetCertificateContextProperty.Call(
+		selected,
+		certSHA256HashPropID,
+		0,
+		uintptr(unsafe.Pointer(&hashSize)),
+	)
+	if result == 0 {
+		if hashErr != syscall.Errno(0) {
+			return nil, hashErr
+		}
+		return nil, fmt.Errorf("could not read selected certificate fingerprint")
+	}
+	if hashSize != sha256.Size {
+		return nil, fmt.Errorf("unexpected selected certificate fingerprint length: %d", hashSize)
+	}
+	hash := make([]byte, hashSize)
+	result, _, hashErr = procCertGetCertificateContextProperty.Call(
+		selected,
+		certSHA256HashPropID,
+		uintptr(unsafe.Pointer(&hash[0])),
+		uintptr(unsafe.Pointer(&hashSize)),
+	)
+	if result == 0 {
+		if hashErr != syscall.Errno(0) {
+			return nil, hashErr
+		}
+		return nil, fmt.Errorf("could not read selected certificate fingerprint")
+	}
+	var fingerprint [sha256.Size]byte
+	copy(fingerprint[:], hash)
+	certs, err := LoadUserCertsBySHA256([][sha256.Size]byte{fingerprint})
+	if err != nil {
+		return nil, err
+	}
+	if len(certs) == 0 {
+		return nil, fmt.Errorf("selected certificate has no associated private key")
+	}
+	for _, duplicate := range certs[1:] {
+		_ = duplicate.Free()
+	}
+	return certs[0], nil
 }
 
 func LoadUserCerts() ([]*Certificate, error) {
@@ -241,7 +365,7 @@ func LoadUserCerts() ([]*Certificate, error) {
 			break
 		}
 		// Check private key
-		propID := certGetCertificateContextProperty(cert, CERT_KEY_SPEC_PROP_ID)
+		propID := certGetCertificateContextProperty(uintptr(unsafe.Pointer(cert)), CERT_KEY_SPEC_PROP_ID)
 		if propID == 0 {
 			continue
 		}
@@ -250,7 +374,7 @@ func LoadUserCerts() ([]*Certificate, error) {
 		buf2 := make([]byte, cert.Length)
 		copy(buf2, buf)
 		if c, err := x509.ParseCertificate(buf2); err == nil {
-			cc, err := certDuplicateCertificateContext(cert)
+			cc, err := certDuplicateCertificateContext(uintptr(unsafe.Pointer(cert)))
 			if err != nil {
 				continue
 			}
@@ -261,6 +385,81 @@ func LoadUserCerts() ([]*Certificate, error) {
 		}
 	}
 	return certs, nil
+}
+
+// LoadUserCertsBySHA256 returns only certificates matching one of the supplied
+// fingerprints. It enumerates the store once but parses and duplicates only
+// matching certificates, avoiding the full private-key scan in LoadUserCerts.
+func LoadUserCertsBySHA256(fingerprints [][sha256.Size]byte) ([]*Certificate, error) {
+	if len(fingerprints) == 0 {
+		return nil, nil
+	}
+	wanted := make(map[[sha256.Size]byte]struct{}, len(fingerprints))
+	for _, fingerprint := range fingerprints {
+		wanted[fingerprint] = struct{}{}
+	}
+	const (
+		certStoreProvSystemA       = 9
+		certSystemStoreCurrentUser = 0x00010000
+		certStoreReadonlyFlag      = 0x00008000
+		cryptENotFound             = 0x80092004
+		certKeySpecPropID          = 6
+	)
+	storeName, err := syscall.BytePtrFromString("My")
+	if err != nil {
+		return nil, err
+	}
+	store, err := syscall.CertOpenStore(
+		certStoreProvSystemA,
+		0,
+		0,
+		certSystemStoreCurrentUser|certStoreReadonlyFlag,
+		uintptr(unsafe.Pointer(storeName)),
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer syscall.CertCloseStore(store, 0)
+
+	var matches []*Certificate
+	var context *syscall.CertContext
+	for {
+		context, err = syscall.CertEnumCertificatesInStore(store, context)
+		if err != nil {
+			if errno, ok := err.(syscall.Errno); ok && errno == cryptENotFound {
+				break
+			}
+			for _, cert := range matches {
+				_ = cert.Free()
+			}
+			return nil, err
+		}
+		if context == nil {
+			break
+		}
+		encoded := unsafe.Slice(context.EncodedCert, int(context.Length))
+		fingerprint := sha256.Sum256(encoded)
+		if _, ok := wanted[fingerprint]; !ok {
+			continue
+		}
+		if certGetCertificateContextProperty(uintptr(unsafe.Pointer(context)), certKeySpecPropID) == 0 {
+			continue
+		}
+		cert, err := certificateFromContext(context)
+		if err != nil {
+			for _, match := range matches {
+				_ = match.Free()
+			}
+			return nil, err
+		}
+		matches = append(matches, cert)
+		delete(wanted, fingerprint)
+		if len(wanted) == 0 {
+			_ = syscall.CertFreeCertificateContext(context)
+			break
+		}
+	}
+	return matches, nil
 }
 
 func Sign(alg string, cert *Certificate, data []byte) (*pkcs7.PKCS7, error) {
