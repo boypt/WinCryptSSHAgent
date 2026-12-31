@@ -1,16 +1,8 @@
 # WinCrypt SSH Agent
 
-> This repository is a maintained fork based on upstream [`buptczq/WinCryptSSHAgent`](https://github.com/buptczq/WinCryptSSHAgent) (base commit: `1e526e8`).
+## Overview
 
-## Fork Enhancements
-
-- **Self-service key import** — auto-load at startup plus tray import, no `ssh-add` needed.
-- **Signing confirmation** — Manual/Auto mode per signing request, persisted across restarts.
-- **Source-tagged notifications** — toasts show the requesting transport with categorized icons.
-- **Windows ARM64 builds** — amd64 + arm64 binaries from `make`, versioned from Git tags.
-- **Windows OpenSSH pipe compatibility** — a WinCrypt-specific primary pipe plus the legacy OpenSSH pipe when available.
-- **Per-user agent setup** — save the Windows OpenSSH and SecureCRT agent variables for the current Windows user from Agent Status.
-- **Broader protocol support** — XShell Xagent compatibility (up to XShell 8 build 0119+, incl. agent forwarding), Hyper-V vsock, graceful shutdown.
+![Overview](doc/overview.svg)
 
 ## Introduction
 
@@ -18,8 +10,20 @@ Windows applications use several incompatible SSH agent interfaces. Native OpenS
 
 WinCryptSSHAgent connects all of these client interfaces to your keys in one place, so a single agent serves every client. Keys come from the Windows Certificate Store — user certificates and smart cards such as Yubikey PIV work natively without installing any driver — or from an in-memory keyring (auto-loaded `~/.ssh` keys and tray imports, never written to disk). It runs as a notification-area application.
 
-## Overview
-![Overview](overview.svg)
+### Maintained fork
+
+This repository is a maintained fork based on upstream [`buptczq/WinCryptSSHAgent`](https://github.com/buptczq/WinCryptSSHAgent) (base commit: `1e526e8`).
+
+### Fork Enhancements
+
+- **Self-service key import** — auto-load at startup plus tray import, no `ssh-add` needed.
+- **Signing confirmation** — Manual/Auto mode per signing request, persisted across restarts.
+- **Source-tagged notifications** — toasts show the requesting transport with categorized icons.
+- **Windows ARM64 builds** — amd64 + arm64 binaries from `make`, versioned from Git tags.
+- **Windows OpenSSH pipe compatibility** — a WinCrypt-specific primary pipe plus the legacy OpenSSH pipe when available.
+- **Upstream SSH agent support** — connect to external Windows named-pipe agents; recommended options include [Bitwarden Desktop](https://github.com/bitwarden/clients) and the open-source [NativeWarden](https://github.com/hronro/nativewarden). Their identities are merged, and signing is forwarded only for keys not held locally.
+- **Per-user agent setup** — save the Windows OpenSSH and SecureCRT agent variables for the current Windows user from Agent Status.
+- **Broader protocol support** — XShell Xagent compatibility (up to XShell 8 build 0119+, incl. agent forwarding), Hyper-V vsock, graceful shutdown.
 
 ## Feature
 
@@ -54,11 +58,7 @@ With all of these served by one running agent, this project is compatible with m
 
 ### Windows OpenSSH named-pipe change in v1.3.0
 
-This is a semi-breaking compatibility change. WinCryptSSHAgent now uses `\\.\pipe\wincrypt-ssh-agent` as its primary Windows OpenSSH endpoint. It also attempts to provide the previous `\\.\pipe\openssh-ssh-agent` endpoint for existing clients, but does not take over that pipe if another agent already owns it.
-
-If another agent (for example Windows OpenSSH's `ssh-agent`, or another WinCryptSSHAgent-compatible tool) already owns `\\.\pipe\openssh-ssh-agent`, WinCryptSSHAgent does not take that pipe over. Instead it lists that agent's keys alongside its own for every entry point, forwards signing requests for those keys to it, and still applies Manual Confirm before forwarding. Local keys take precedence over identical keys from the other agent.
-
-To configure Windows SSH clients, open **Agent Status**, choose **Setup** beside **WinCrypt Pipe**, then press **OK**. This saves both `SSH_AUTH_SOCK` (Windows OpenSSH) and `VANDYKE_SSH_AUTH_SOCK` (SecureCRT) for the current Windows user. New applications inherit these values; restart already-open terminals and SSH clients.
+Since v1.3.0, WinCryptSSHAgent uses `\\.\pipe\wincrypt-ssh-agent` as its primary Windows OpenSSH endpoint and keeps the legacy pipe available when possible. See the [v1.3.0 changelog](CHANGELOG.md#v130) for compatibility details.
 
 ## Installing
 
@@ -80,7 +80,7 @@ Additionally, you may make a shortcut of this application to the startup folder.
 
 Select **Agent Status** in the tray menu to see the status of the named pipes, WSL1, Cygwin, Hyper-V / WSL2, Pageant, and XShell transports. Hover over a row to see technical details. Setup actions are available from the relevant rows and leave the status window open. The pipe setup sets both client variables together, targeting the currently active named-pipe endpoint.
 
-The upstream agent uses the OpenSSH named pipe automatically when that pipe is already occupied. Use **Setup** on its status row to select a different named pipe. Clear the value or choose **Use Default** to restore automatic behavior. WSL2 uses the Hyper-V vsock service.
+The upstream agent uses the OpenSSH named pipe automatically when that pipe is already occupied. Use **Setup** on its status row to select a different named pipe, such as the SSH agent pipe exposed by [Bitwarden Desktop](https://github.com/bitwarden/clients) or [NativeWarden](https://github.com/hronro/nativewarden). Clear the value or choose **Use Default** to restore automatic behavior. WSL2 uses the Hyper-V vsock service.
 
 Note: SSH clients using the Pageant protocol, such as PuTTY, XShell, and JetBrains, do not need a separate system-wide setting.
 

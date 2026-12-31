@@ -1,0 +1,147 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="650" viewBox="0 0 1200 650" role="img" aria-labelledby="title description">
+  <title id="title">WinCryptSSHAgent overview</title>
+  <desc id="description">WinCryptSSHAgent sits between SSH clients and key sources, connecting them through one Windows SSH agent.</desc>
+  <defs>
+    <linearGradient id="hero" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#173a61"/>
+      <stop offset="1" stop-color="#2673a2"/>
+    </linearGradient>
+    <filter id="shadow" x="-15%" y="-15%" width="130%" height="140%">
+      <feDropShadow dx="0" dy="5" stdDeviation="8" flood-color="#17324d" flood-opacity=".12"/>
+    </filter>
+    <marker id="arrow" markerWidth="20" markerHeight="20" refX="18" refY="10" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0 0 L20 10 L0 20 Z" fill="#4a7597"/>
+    </marker>
+    <style>
+      text { font-family: "Segoe UI", Arial, sans-serif; fill: #20384f; }
+      .heading { font-size: 30px; font-weight: 700; fill: #173a61; }
+      .subheading { font-size: 15px; fill: #62778b; }
+      .group { font-size: 14px; font-weight: 700; letter-spacing: 1.3px; fill: #597187; }
+      .item { font-size: 15px; font-weight: 600; }
+      .detail { font-size: 12.5px; fill: #6a7f92; }
+      .card { fill: #fff; stroke: #dce5ed; stroke-width: 1.2; }
+    </style>
+  </defs>
+
+  <rect width="1200" height="650" fill="#f5f8fb"/>
+  <text x="600" y="52" text-anchor="middle" class="heading">One agent for all your SSH clients</text>
+  <text x="600" y="79" text-anchor="middle" class="subheading">WinCryptSSHAgent connects applications to Windows and external key sources</text>
+
+  <!-- Client group -->
+  <g filter="url(#shadow)">
+    <rect x="35" y="135" width="300" height="420" rx="18" class="card"/>
+    <rect x="865" y="135" width="300" height="420" rx="18" class="card"/>
+  </g>
+  <text x="65" y="174" class="group">SSH CLIENTS</text>
+  <text x="895" y="174" class="group">KEY SOURCES</text>
+
+  <!-- Client icons and labels -->
+  <g>
+    <rect x="58" y="198" width="254" height="72" rx="11" fill="#f7fafc"/>
+    <rect x="58" y="282" width="254" height="72" rx="11" fill="#f7fafc"/>
+    <rect x="58" y="366" width="254" height="78" rx="11" fill="#f7fafc"/>
+    <rect x="58" y="456" width="254" height="72" rx="11" fill="#f7fafc"/>
+  </g>
+  <!-- Windows icon -->
+  <g transform="translate(78 218)" fill="#3988bd">
+    <path d="M0 4 L20 1 L20 20 L0 20 Z"/>
+    <path d="M23 0 L45 -3 L45 20 L23 20 Z"/>
+    <path d="M0 23 L20 23 L20 42 L0 39 Z"/>
+    <path d="M23 23 L45 23 L45 45 L23 42 Z"/>
+  </g>
+  <text x="142" y="228" class="item">Windows clients</text>
+  <text x="142" y="250" class="detail">OpenSSH · SecureCRT</text>
+  <!-- Terminal icon -->
+  <g transform="translate(78 300)">
+    <rect x="0" y="0" width="46" height="40" rx="6" fill="#e6f0f7" stroke="#4382aa" stroke-width="2"/>
+    <path d="M9 12 L17 19 L9 26 M22 27 H35" fill="none" stroke="#4382aa" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <text x="142" y="312" class="item">Shells &amp; terminals</text>
+  <text x="142" y="334" class="detail">Cygwin · MSYS2 · WSL</text>
+  <!-- App window icon -->
+  <g transform="translate(78 384)">
+    <rect x="0" y="0" width="46" height="40" rx="6" fill="#e6f0f7" stroke="#4382aa" stroke-width="2"/>
+    <path d="M1 10 H45" stroke="#4382aa" stroke-width="2"/>
+    <circle cx="8" cy="5" r="1.7" fill="#4382aa"/>
+    <circle cx="14" cy="5" r="1.7" fill="#4382aa"/>
+    <circle cx="20" cy="5" r="1.7" fill="#4382aa"/>
+    <path d="M12 27 L19 20 L26 27 M19 20 V34" fill="none" stroke="#4382aa" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <text x="142" y="396" class="item">SSH applications</text>
+  <text x="142" y="418" class="detail">PuTTY · JetBrains · XShell</text>
+  <text x="142" y="437" class="detail">SSH MCP Clients</text>
+  <!-- Guest/VM icon -->
+  <g transform="translate(78 474)" fill="none" stroke="#4382aa" stroke-width="2.5" stroke-linejoin="round">
+    <path d="M23 1 L44 12 L23 23 L2 12 Z"/>
+    <path d="M2 12 V32 L23 43 L23 23"/>
+    <path d="M44 12 V32 L23 43"/>
+  </g>
+  <text x="142" y="486" class="item">Linux &amp; VM guests</text>
+  <text x="142" y="508" class="detail">WSL2 · Hyper-V</text>
+
+  <!-- Main application -->
+  <g filter="url(#shadow)">
+    <rect x="410" y="125" width="380" height="440" rx="24" fill="#fff" stroke="#9fc1da" stroke-width="2"/>
+  </g>
+  <rect x="410" y="125" width="380" height="12" rx="6" fill="url(#hero)"/>
+  <rect x="525" y="175" width="150" height="135" rx="26" fill="url(#hero)"/>
+  <!-- Central Windows/key mark -->
+  <g transform="translate(550 198)" fill="#fff" opacity=".96">
+    <path d="M0 5 L26 1 L26 26 L0 26 Z"/>
+    <path d="M31 0 L62 -5 L62 26 L31 26 Z"/>
+    <path d="M0 32 L26 32 L26 58 L0 54 Z"/>
+    <path d="M31 32 L62 32 L62 59 L31 56 Z"/>
+  </g>
+  <circle cx="640" cy="278" r="16" fill="#f5c969" stroke="#fff" stroke-width="3"/>
+  <path d="M628 267 L606 245 M606 245 L598 253 M615 254 L608 261" fill="none" stroke="#f5c969" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="600" y="365" text-anchor="middle" font-size="24" font-weight="700" fill="#173a61">WinCryptSSHAgent</text>
+  <text x="600" y="395" text-anchor="middle" font-size="16" font-weight="600" fill="#39769f">Your Windows SSH agent hub</text>
+  <line x1="465" y1="420" x2="735" y2="420" stroke="#e4ebf1"/>
+  <text x="600" y="454" text-anchor="middle" class="detail">Connects clients to keys</text>
+  <text x="600" y="478" text-anchor="middle" class="detail">and handles signing requests</text>
+  <rect x="516" y="506" width="168" height="30" rx="15" fill="#eaf3fa"/>
+  <text x="600" y="526" text-anchor="middle" font-size="12" font-weight="700" fill="#39769f">ONE PLACE · MANY CLIENTS</text>
+
+  <!-- Key source icons and labels -->
+  <g>
+    <rect x="888" y="198" width="254" height="96" rx="11" fill="#f7fafc"/>
+    <rect x="888" y="310" width="254" height="96" rx="11" fill="#f7fafc"/>
+    <rect x="888" y="422" width="254" height="100" rx="11" fill="#f7fafc"/>
+  </g>
+  <!-- Certificate / YubiKey icon -->
+  <g transform="translate(910 221)" fill="none" stroke="#458e78" stroke-width="2.5" stroke-linejoin="round">
+    <rect x="0" y="0" width="38" height="46" rx="5" fill="#e7f4ef"/>
+    <path d="M8 11 H30 M8 18 H25"/>
+    <circle cx="20" cy="32" r="7" fill="#fff"/>
+    <path d="M16 38 L14 46 L20 42 L26 46 L24 38"/>
+  </g>
+  <text x="968" y="238" class="item">Windows certificates</text>
+  <text x="968" y="262" class="detail">&amp; YubiKeys</text>
+  <!-- In-memory key icon -->
+  <g transform="translate(910 339)" fill="none" stroke="#458e78" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="15" cy="17" r="11"/>
+    <path d="M23 25 L42 44 M33 35 L39 29 M39 41 L45 35"/>
+    <circle cx="15" cy="17" r="3" fill="#458e78"/>
+  </g>
+  <text x="968" y="350" class="item">Imported SSH keys</text>
+  <text x="968" y="374" class="detail">Kept in memory only</text>
+  <!-- External agent icon -->
+  <g transform="translate(910 449)" fill="none" stroke="#8a6bb0" stroke-width="2.5" stroke-linejoin="round">
+    <rect x="0" y="0" width="31" height="38" rx="5" fill="#f1ebf8"/>
+    <rect x="13" y="9" width="31" height="38" rx="5" fill="#fff" stroke="#8a6bb0"/>
+    <path d="M21 21 H36 M21 28 H36 M21 35 H32"/>
+  </g>
+  <text x="968" y="460" class="item">External SSH agents</text>
+  <text x="968" y="484" class="detail">Bitwarden Desktop</text>
+  <text x="968" y="504" class="detail">NativeWarden</text>
+
+  <!-- Directional relationships -->
+  <path d="M335 340 H398" fill="none" stroke="#4a7597" stroke-width="3.5" marker-end="url(#arrow)"/>
+  <path d="M410 370 H347" fill="none" stroke="#4a7597" stroke-width="3.5" marker-end="url(#arrow)"/>
+  <path d="M790 340 H840 M865 370 H815" fill="none" stroke="#4a7597" stroke-width="3.5"/>
+  <path d="M840 330 L860 340 L840 350 Z M815 360 L795 370 L815 380 Z" fill="#4a7597"/>
+  <text x="366" y="320" text-anchor="middle" font-size="11.5" fill="#617b91">requests</text>
+  <text x="830" y="320" text-anchor="middle" font-size="11.5" fill="#617b91">keys &amp; signing</text>
+
+  <text x="600" y="615" text-anchor="middle" class="detail">Private keys stay in their original store or agent.</text>
+</svg>
