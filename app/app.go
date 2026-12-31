@@ -22,6 +22,7 @@ const (
 	APP_IMPORT
 	MENU_AGENT_STATUS
 	APP_IMPORT_CAPI
+	APP_CLEAR_KEYS
 )
 
 type Application interface {
@@ -44,6 +45,7 @@ var appIdToName = map[AppId]string{
 	APP_WSL2:        "WSL2",
 	APP_IMPORT:      "Import",
 	APP_IMPORT_CAPI: "Import CAPI",
+	APP_CLEAR_KEYS:  "Clear Keys",
 }
 
 var appIdToFullName = map[AppId]string{
@@ -58,6 +60,7 @@ var appIdToFullName = map[AppId]string{
 	APP_WSL2:        "Windows Subsystem for Linux (WSL2)",
 	APP_IMPORT:      "Key Import",
 	APP_IMPORT_CAPI: "Windows Certificate Import",
+	APP_CLEAR_KEYS:  "Clear Keys",
 }
 
 func (id AppId) String() string {

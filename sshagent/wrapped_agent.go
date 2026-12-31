@@ -117,6 +117,33 @@ func (a *WrappedAgent) ImportCertificate() error {
 	return fmt.Errorf("Windows certificate-store keys are disabled")
 }
 
+// ClearSavedKeys clears local in-memory keys and the references restored at
+// startup. It intentionally leaves an external upstream agent untouched.
+func (a *WrappedAgent) ClearSavedKeys() error {
+	savedKeyOperationMu.Lock()
+	defer savedKeyOperationMu.Unlock()
+	savedKeyGeneration++
+
+	var firstErr error
+	for _, backend := range a.agents {
+		var err error
+		switch keyAgent := backend.(type) {
+		case *KeyRingAgent:
+			err = keyAgent.RemoveAll()
+		case *CAPIAgent:
+			err = keyAgent.clearLoadedKeys()
+		}
+		if firstErr == nil && err != nil {
+			firstErr = err
+		}
+	}
+	clearSessionPassphrases()
+	if err := clearSavedKeySelectionsLocked(); firstErr == nil {
+		firstErr = err
+	}
+	return firstErr
+}
+
 func (a *WrappedAgent) Remove(key ssh.PublicKey) error {
 	return a.agents[0].Remove(key)
 }

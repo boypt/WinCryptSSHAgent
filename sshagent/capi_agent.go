@@ -49,7 +49,9 @@ func (s *CAPIAgent) waitForSavedCertificateRestore() {
 
 func (s *CAPIAgent) close() (err error) {
 	for _, key := range s.keys {
-		err = key.cert.Free()
+		if freeErr := key.cert.Free(); err == nil && freeErr != nil {
+			err = freeErr
+		}
 	}
 	s.keys = nil
 	return

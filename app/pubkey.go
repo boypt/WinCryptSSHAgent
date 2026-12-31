@@ -26,6 +26,7 @@ func (s *PubKeyView) Menu(register func(id AppId, name string, handler func())) 
 	register(s.AppId(), "Show Public Keys", s.onClick)
 	register(APP_IMPORT, "Import Key…", s.onImport)
 	register(APP_IMPORT_CAPI, "Add Windows Certificate Key…", s.onImportCAPI)
+	register(APP_CLEAR_KEYS, "Clear Loaded Keys and Saved Selections…", s.onClearKeys)
 }
 
 func (s *PubKeyView) onImportCAPI() {
@@ -37,6 +38,26 @@ func (s *PubKeyView) onImportCAPI() {
 		}
 		if err := importer.ImportCertificate(); err != nil {
 			utils.MessageBoxForeground("Add Windows Certificate Key", err.Error(), utils.MB_ICONWARNING)
+		}
+	}()
+}
+
+func (s *PubKeyView) onClearKeys() {
+	clearer, ok := s.ag.(interface{ ClearSavedKeys() error })
+	if !ok {
+		utils.MessageBox("Clear SSH Keys", "This agent does not support clearing saved key selections.", utils.MB_ICONWARNING)
+		return
+	}
+	if utils.MessageBox(
+		"Clear SSH Keys",
+		"Remove all loaded keys and forget saved key selections?",
+		utils.MB_YESNO|utils.MB_ICONWARNING,
+	) != utils.IDYES {
+		return
+	}
+	go func() {
+		if err := clearer.ClearSavedKeys(); err != nil {
+			utils.MessageBoxForeground("Clear SSH Keys", err.Error(), utils.MB_ICONWARNING)
 		}
 	}()
 }

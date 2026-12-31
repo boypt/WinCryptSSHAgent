@@ -142,6 +142,7 @@ At startup the agent auto-imports `~/.ssh/id_*` (excluding `*.pub` / `*.cert`) p
 - `WCSA_KEYS`, `WCSA_KEY_PASSPHRASE` and `WCSA_ASKPASS` are honored only during startup auto-load and cleared from the process environment afterwards, so child processes never inherit them and manual imports always use the built-in dialog.
 - Manually imported file keys and selected Windows certificates are remembered for later starts. The registry stores file paths and SHA-256 certificate fingerprints, never private-key material.
 - `-disable-capi-autoload` or `WCSA_DISABLE_CAPI_AUTOLOAD=1` skips broad Windows Certificate Store discovery while still restoring certificates you selected manually. Automatic `~/.ssh` and `WCSA_KEYS` loading is unchanged.
+- **Clear Loaded Keys and Saved Selections…** removes local keys from memory and forgets saved file paths and certificate fingerprints. It does not delete key files or certificates. The Windows certificate-store scan resumes on the next start unless `-disable-capi-autoload` is enabled; normal `~/.ssh` and `WCSA_KEYS` loading is unchanged.
 - PuTTY `.ppk` files are not supported — convert them with PuTTYgen to OpenSSH format first.
 
 ### Debug log

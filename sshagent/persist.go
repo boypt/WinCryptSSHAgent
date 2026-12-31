@@ -169,12 +169,13 @@ func clearSavedKeySelectionsLocked() error {
 	}
 	defer key.Close()
 
+	var firstErr error
 	for _, name := range []string{savedKeyFilesValue, savedCAPIKeysValue} {
-		if err := key.DeleteValue(name); err != nil && err != registry.ErrNotExist {
-			return err
+		if err := key.DeleteValue(name); err != nil && err != registry.ErrNotExist && firstErr == nil {
+			firstErr = err
 		}
 	}
-	return nil
+	return firstErr
 }
 
 // RestoreSavedCertificates restores only certificates previously selected
