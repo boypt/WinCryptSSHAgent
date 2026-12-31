@@ -84,7 +84,10 @@ func envBool(name string) bool {
 	}
 }
 
-const setupUpstreamPipe = 1001
+const (
+	setupUpstreamPipe = 1001
+	setupOpenSSHPipe  = 1002
+)
 
 func installService() {
 	if !utils.IsAdmin() {
@@ -317,6 +320,7 @@ func main() {
 			{
 				Name:     "OpenSSH Pipe",
 				Status:   namedPipeApp.EndpointStatus(app.COMPAT_NAMED_PIPE),
+				SetupID:  setupOpenSSHPipe,
 				HelpText: `Compatibility endpoint: \\.\pipe\openssh-ssh-agent. WinCrypt listens here only when it is free; when no custom upstream is configured, an agent already owning this pipe is used automatically.`,
 			},
 			{
@@ -370,6 +374,30 @@ func main() {
 		switch id {
 		case setupUpstreamPipe:
 			setupUpstream()
+		case setupOpenSSHPipe:
+			const sshConfig = `Host example.com
+    IdentityAgent "//./pipe/wincrypt-ssh-agent"
+    IdentitiesOnly yes`
+			message := `Windows OpenSSH can use the openssh-ssh-agent pipe by default, so no special configuration is normally needed.
+
+To explicitly use WinCryptSSHAgent's primary pipe, add this to ~/.ssh/config. Use forward slashes in the pipe path:
+
+` + sshConfig + `
+
+Click OK to copy only the configuration block to the clipboard.`
+			if utils.MessageBoxForeground(
+				"OpenSSH Pipe Setup",
+				message,
+				utils.MB_OK|utils.MB_ICONINFORMATION,
+			) == utils.IDOK {
+				if err := utils.SetClipBoard(sshConfig); err != nil {
+					utils.MessageBoxForeground(
+						"Clipboard Error",
+						"Could not copy the SSH configuration:\n"+err.Error(),
+						utils.MB_OK|utils.MB_ICONWARNING,
+					)
+				}
+			}
 		default:
 			runSetup(app.AppId(id))
 		}
