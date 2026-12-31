@@ -56,7 +56,7 @@ Execute following commands, provide new PIN and PUK when prompted:
    *Some WSL Linux distros don't include `socat` by default, such as Ubuntu 20.04*
    
    a) If `socat` is not installed, install it before continuing. (Debian/Ubuntu example: `sudo apt install -y socat`)
-1. Right click on *WinCrypt SSH Agent*'s icon in tray and select *Show WSL settings* (or *Show WSL2 / Linux On Hyper-V Settings* if using WSL2 and/or Hyper-V) then press OK.
+1. Open **Agent Status** from the tray menu and choose **Setup** beside **WSL1 Agent** (or **Hyper-V / WSL2 Agent** when using WSL2 and/or Hyper-V), then press OK.
 
     Line like `export SSH_AUTH_SOCK=/mnt/c/Users/Jane/wincrypt-wsl.sock` will be copeid into your clipboard for WSL.
     
@@ -71,7 +71,7 @@ Execute following commands, provide new PIN and PUK when prompted:
     ```
 1. Run your WSL console and execute command from previous step.
 1. `ssh` into your target machine, authenticate with credentials used until now.
-1. Right click on *WinCrypt SSH Agent*'s icon in tray and select *Show public keys settings* then press OK.
+1. Right-click the tray icon, select **Show Public Keys**, then press OK.
 
     All known keys in SSH format will be copied. You need to locate one named **SSH key**.
 

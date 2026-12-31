@@ -14,6 +14,8 @@ import (
 type AgentStatusRow struct {
 	Name       string
 	Status     string
+	Detail     string
+	SetupID    int
 	GroupBreak bool
 }
 
@@ -26,7 +28,6 @@ const (
 	wsVisible        = 0x10000000
 	wsChild          = 0x40000000
 	wsTabStop        = 0x00010000
-	bsDefButton      = 0x00000001
 	wmClose          = 0x0010
 	wmDestroy        = 0x0002
 	wmCommand        = 0x0111
@@ -42,6 +43,7 @@ const (
 	colorNeutral     = 0x00696969 // COLORREF: dim gray
 	dtSingleLine     = 0x00000020
 	dtVCenter        = 0x00000004
+	dtEndEllipsis    = 0x00008000
 )
 
 type statusRect struct {
@@ -69,6 +71,7 @@ var (
 	procStatusGetClientRect    = moduser32.NewProc("GetClientRect")
 	procStatusFillRect         = moduser32.NewProc("FillRect")
 	procStatusDrawText         = moduser32.NewProc("DrawTextW")
+	procStatusInvalidateRect   = moduser32.NewProc("InvalidateRect")
 	procStatusPostQuitMessage  = moduser32.NewProc("PostQuitMessage")
 	procStatusSetTextColor     = statusGDI32.NewProc("SetTextColor")
 	procStatusSetBkMode        = statusGDI32.NewProc("SetBkMode")
@@ -77,8 +80,9 @@ var (
 )
 
 // ShowAgentStatusWindow displays a native Win32 window with one row per agent
-// transport. It uses only system APIs and blocks until the window is closed.
-func ShowAgentStatusWindow(title string, rows []AgentStatusRow) error {
+// transport. Setup actions run without closing the window and return refreshed
+// rows. It uses only system APIs and blocks until the window is closed.
+func ShowAgentStatusWindow(title string, rows []AgentStatusRow, onSetup func(int) []AgentStatusRow) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
@@ -111,7 +115,7 @@ func ShowAgentStatusWindow(title string, rows []AgentStatusRow) error {
 			uintptr(unsafe.Pointer(textPtr)),
 			uintptr(^uint32(0)),
 			uintptr(unsafe.Pointer(&rect)),
-			dtSingleLine|dtVCenter,
+			dtSingleLine|dtVCenter|dtEndEllipsis,
 		)
 	}
 	paint := func(hwnd uintptr) {
@@ -130,10 +134,11 @@ func ShowAgentStatusWindow(title string, rows []AgentStatusRow) error {
 		procStatusSetBkMode.Call(hdc, 1) // TRANSPARENT
 
 		drawText(hdc, "Agent", 30, 22, 300, 22, colorNeutral)
-		drawText(hdc, "Status", 400, 22, 150, 22, colorNeutral)
+		drawText(hdc, "Status", 360, 22, 150, 22, colorNeutral)
+		drawText(hdc, "Setup", 550, 22, 82, 22, colorNeutral)
 		const (
 			rowStart  = 62
-			rowHeight = 38
+			rowHeight = 44
 		)
 		rowTops := make([]int, len(rows))
 		nextTop := rowStart
@@ -146,7 +151,12 @@ func ShowAgentStatusWindow(title string, rows []AgentStatusRow) error {
 		}
 		for i, row := range rows {
 			top := rowTops[i]
-			drawText(hdc, row.Name, 30, top, 340, 23, 0)
+			nameY := top + 10
+			if row.Detail != "" {
+				nameY = top + 1
+				drawText(hdc, row.Detail, 42, top+22, 300, 18, colorNeutral)
+			}
+			drawText(hdc, row.Name, 30, nameY, 300, 23, 0)
 			color := uintptr(colorNeutral)
 			switch row.Status {
 			case "Listening", "Available":
@@ -154,26 +164,28 @@ func ShowAgentStatusWindow(title string, rows []AgentStatusRow) error {
 			case "Unavailable":
 				color = colorUnavailable
 			}
-			drawText(hdc, row.Status, 400, top, 150, 23, color)
+			drawText(hdc, row.Status, 360, top+10, 150, 23, color)
 			if i < len(rows)-1 {
-				lineTop := top + 29
+				lineTop := top + 35
 				if rowTops[i+1]-top > rowHeight {
 					lineTop = top + rowHeight + 5
 				}
 				line := statusRect{
 					left:   28,
 					top:    int32(lineTop),
-					right:  558,
+					right:  660,
 					bottom: int32(lineTop + 1),
 				}
 				procStatusFillRect.Call(hdc, uintptr(unsafe.Pointer(&line)), separatorBrush)
 			}
 		}
-		footerY := nextTop + 4
-		drawText(hdc, "SecureCRT uses the OpenSSH pipe.", 30, footerY, 400, 22, colorNeutral)
+		footerY := nextTop + 6
+		drawText(hdc, "SecureCRT uses the active named-pipe endpoint.", 30, footerY, 430, 22, colorNeutral)
 		procStatusSelectObject.Call(hdc, oldFont)
 	}
 	messageLoopStarted := false
+	setupControlIDs := make(map[uintptr]int, len(rows))
+	pendingSetupID := 0
 	callback := windows.NewCallback(func(hwnd, message, wParam, lParam uintptr) uintptr {
 		switch message {
 		case wmClose:
@@ -185,8 +197,13 @@ func ShowAgentStatusWindow(title string, rows []AgentStatusRow) error {
 			}
 			return 0
 		case wmCommand:
-			if wParam&0xffff == 1 {
+			controlID := wParam & 0xffff
+			if controlID == 1 {
 				pDestroyWindow.Call(hwnd)
+				return 0
+			}
+			if setupID, ok := setupControlIDs[controlID]; ok {
+				pendingSetupID = setupID
 				return 0
 			}
 		case wmEraseBkgnd:
@@ -211,8 +228,8 @@ func ShowAgentStatusWindow(title string, rows []AgentStatusRow) error {
 	defer class.unregister()
 
 	const (
-		windowWidth  = 600
-		windowHeight = 520
+		windowWidth  = 700
+		windowHeight = 560
 	)
 	screenWidth, _, _ := procGetSystemMetrics.Call(0)
 	screenHeight, _, _ := procGetSystemMetrics.Call(1)
@@ -241,36 +258,61 @@ func ShowAgentStatusWindow(title string, rows []AgentStatusRow) error {
 	}
 	defer pDestroyWindow.Call(hwnd)
 
-	buttonClass, err := syscall.UTF16PtrFromString("BUTTON")
-	if err != nil {
-		return err
-	}
-	buttonText, err := syscall.UTF16PtrFromString("Close")
-	if err != nil {
-		return err
-	}
-	button, _, buttonErr := pCreateWindowEx.Call(
-		0,
-		uintptr(unsafe.Pointer(buttonClass)),
-		uintptr(unsafe.Pointer(buttonText)),
-		wsChild|wsVisible|wsTabStop|bsDefButton,
-		460,
-		425,
-		100,
-		30,
-		hwnd,
-		1,
-		instance,
-		0,
-	)
-	if button == 0 {
-		if buttonErr == nil || buttonErr == syscall.Errno(0) {
-			buttonErr = errors.New("CreateWindowExW returned a null handle")
-		}
-		return fmt.Errorf("create close button: %w", buttonErr)
-	}
 	font, _, _ := procStatusGetStockObject.Call(17) // DEFAULT_GUI_FONT
-	procSendMessage.Call(button, wmSetFont, font, 1)
+	createButton := func(text string, x, y, width, height int, id uintptr) error {
+		buttonClass, err := syscall.UTF16PtrFromString("BUTTON")
+		if err != nil {
+			return err
+		}
+		buttonText, err := syscall.UTF16PtrFromString(text)
+		if err != nil {
+			return err
+		}
+		button, _, callErr := pCreateWindowEx.Call(
+			0,
+			uintptr(unsafe.Pointer(buttonClass)),
+			uintptr(unsafe.Pointer(buttonText)),
+			wsChild|wsVisible|wsTabStop,
+			uintptr(x),
+			uintptr(y),
+			uintptr(width),
+			uintptr(height),
+			hwnd,
+			id,
+			instance,
+			0,
+		)
+		if button == 0 {
+			if callErr == nil || callErr == syscall.Errno(0) {
+				callErr = errors.New("CreateWindowExW returned a null handle")
+			}
+			return callErr
+		}
+		procSendMessage.Call(button, wmSetFont, font, 1)
+		return nil
+	}
+	const (
+		rowStart  = 62
+		rowHeight = 44
+	)
+	nextTop := rowStart
+	for i, row := range rows {
+		if row.GroupBreak {
+			nextTop += 12
+		}
+		if row.SetupID != 0 {
+			controlID := uintptr(100 + i)
+			setupControlIDs[controlID] = row.SetupID
+			top := nextTop
+			if err := createButton("Setup", 550, top+6, 82, 28, controlID); err != nil {
+				return fmt.Errorf("create %s setup button: %w", row.Name, err)
+			}
+		}
+		nextTop += rowHeight
+	}
+	if err := createButton("Close", 580, 476, 80, 30, 1); err != nil {
+		return fmt.Errorf("create close button: %w", err)
+	}
 
 	setDialogIcon(hwnd)
 	procStatusSetWindowPos.Call(hwnd, 0, uintptr(x), uintptr(y), windowWidth, windowHeight, swShowWindow)
@@ -301,6 +343,16 @@ func ShowAgentStatusWindow(title string, rows []AgentStatusRow) error {
 		}
 		pTranslateMessage.Call(uintptr(unsafe.Pointer(&message)))
 		pDispatchMessage.Call(uintptr(unsafe.Pointer(&message)))
+		if pendingSetupID != 0 {
+			setupID := pendingSetupID
+			pendingSetupID = 0
+			if onSetup != nil {
+				rows = onSetup(setupID)
+				procStatusInvalidateRect.Call(hwnd, 0, 1)
+				procStatusUpdateWindow.Call(hwnd)
+				forceForegroundWindow(hwnd)
+			}
+		}
 	}
 	return nil
 }
@@ -314,6 +366,9 @@ func FormatAgentStatusRows(rows []AgentStatusRow) string {
 			b.WriteByte('\n')
 		}
 		fmt.Fprintf(&b, "%s: %s", row.Name, row.Status)
+		if row.Detail != "" {
+			fmt.Fprintf(&b, " (%s)", row.Detail)
+		}
 	}
 	return b.String()
 }

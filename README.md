@@ -9,7 +9,7 @@
 - **Source-tagged notifications** — toasts show the requesting transport with categorized icons.
 - **Windows ARM64 builds** — amd64 + arm64 binaries from `make`, versioned from Git tags.
 - **Windows OpenSSH pipe compatibility** — a WinCrypt-specific primary pipe plus the legacy OpenSSH pipe when available.
-- **Per-user agent setup** — save `SSH_AUTH_SOCK` for the current Windows user from the tray menu.
+- **Per-user agent setup** — save the Windows OpenSSH and SecureCRT agent variables for the current Windows user from Agent Status.
 - **Broader protocol support** — XShell Xagent compatibility (up to XShell 8 build 0119+, incl. agent forwarding), Hyper-V vsock, graceful shutdown.
 
 ## Introduction
@@ -58,7 +58,7 @@ This is a semi-breaking compatibility change. WinCryptSSHAgent now uses `\\.\pip
 
 If another agent (for example Windows OpenSSH's `ssh-agent`, or another WinCryptSSHAgent-compatible tool) already owns `\\.\pipe\openssh-ssh-agent`, WinCryptSSHAgent does not take that pipe over. Instead it lists that agent's keys alongside its own for every entry point, forwards signing requests for those keys to it, and still applies Manual Confirm before forwarding. Local keys take precedence over identical keys from the other agent.
 
-If a Windows SSH client should use WinCryptSSHAgent, use the tray menu's **Show WinSSH Settings** item and choose **Yes** to save `SSH_AUTH_SOCK` for the current Windows user. Choose **No** to copy a command that applies only to the current terminal. The saved setting is inherited by newly started applications; restart already-open terminals and SSH clients.
+To configure Windows SSH clients, open **Agent Status**, choose **Setup** beside **WinCrypt Pipe**, then press **OK**. This saves both `SSH_AUTH_SOCK` (Windows OpenSSH) and `VANDYKE_SSH_AUTH_SOCK` (SecureCRT) for the current Windows user. New applications inherit these values; restart already-open terminals and SSH clients.
 
 ## Installing
 
@@ -76,11 +76,13 @@ Additionally, you may make a shortcut of this application to the startup folder.
 2. Right-click the icon on your taskbar
 3. You can get necessary information by selecting your interesting item in the menu
 
-For Windows OpenSSH clients, **Show WinSSH Settings** can save the active named-pipe endpoint in the current user's `SSH_AUTH_SOCK` environment variable.
+**Agent Status → WinCrypt Pipe → Setup** sets both Windows OpenSSH and SecureCRT environment variables to the active named-pipe endpoint with one confirmation.
 
-Select **Agent Status** in the tray menu to see the status of the named pipes, WSL1, Cygwin, Hyper-V / WSL2, Pageant, and XShell transports. WSL2 uses the Hyper-V vsock service. The upstream agent currently uses the OpenSSH named pipe; SecureCRT also uses that pipe.
+Select **Agent Status** in the tray menu to see the status of the named pipes, WSL1, Cygwin, Hyper-V / WSL2, Pageant, and XShell transports. Setup actions are available from the relevant rows and leave the status window open. The pipe setup sets both client variables together, targeting the currently active named-pipe endpoint.
 
-Note: Some SSH clients using Pageant Protocol, e.g., Putty, XShell and Jetbrains, needn't any setting in system wide, thus you can't see Pageant in the menu.
+The upstream agent uses the OpenSSH named pipe automatically when that pipe is already occupied. Use **Setup** on its status row to select a different named pipe. Clear the value or choose **Use Default** to restore automatic behavior. WSL2 uses the Hyper-V vsock service.
+
+Note: SSH clients using the Pageant protocol, such as PuTTY, XShell, and JetBrains, do not need a separate system-wide setting.
 
 Check [Yubikey with WSL tutorial](doc/wsl_tutorial.md) to start using Yubikey with SSH on WSL.
 
@@ -95,7 +97,7 @@ Check [Yubikey with WSL tutorial](doc/wsl_tutorial.md) to start using Yubikey wi
 
 The agent listens on a Hyper-V vsock service (ID `0x22223333`) so that guests can reach it without any port forwarding or socket files:
 
-- **WSL2 / Linux on Hyper-V** — from inside the guest, bridge a local Unix socket to the host over AF_VSOCK (protocol 40). The tray menu *Show WSL2 / Linux On Hyper-V Settings* copies a ready-to-paste `socat` snippet:
+- **WSL2 / Linux on Hyper-V** — from inside the guest, bridge a local Unix socket to the host over AF_VSOCK (protocol 40). Open **Agent Status** and choose **Setup** beside **Hyper-V / WSL2 Agent** to copy a ready-to-paste `socat` snippet:
 
   ```bash
   export SSH_AUTH_SOCK=/tmp/wincrypt-hv.sock
@@ -170,7 +172,7 @@ At startup the agent auto-imports `~/.ssh/id_*` (excluding `*.pub` / `*.cert`) p
 | `WCSA_KEY_PASSPHRASE` | Single passphrase tried for all encrypted keys during auto-load (memory only, never logged); cleared from the environment after auto-load. |
 | `WCSA_CHECKSVR=1` | Before CAPI signing, warn if the Smart Card service is stopped and offer to start it. |
 | `WCSA_ASKPASS` | Helper program run to obtain a key passphrase during startup auto-load only; the helper inherits the agent's environment, and the variable is cleared after auto-load together with `WCSA_KEYS`/`WCSA_KEY_PASSPHRASE` so later manual imports use the built-in dialog. Modeled on OpenSSH `ssh-add`'s `SSH_ASKPASS`, but intentionally scoped to startup: its main purpose is non-interactive passphrase acquisition when the agent auto-imports keys at launch. |
-| `SSH_AUTH_SOCK` | Client-side agent endpoint. **Show WinSSH Settings** can persist the active named-pipe endpoint for the current Windows user or copy a command for the current terminal. |
+| `SSH_AUTH_SOCK`, `VANDYKE_SSH_AUTH_SOCK` | Windows OpenSSH and SecureCRT client endpoints. **Agent Status → WinCrypt Pipe → Setup** saves both for the current Windows user. |
 
 ### Command-line flags
 
@@ -188,7 +190,8 @@ Run `WinCryptSSHAgent.exe -h` for the full list.
 | Key | Purpose |
 |---|---|
 | `HKCU\Software\WinCryptSSHAgent` → DWORD `ConfirmRequired` | Persisted confirm mode (`0` = Auto, `1` = Manual; absent = Auto). Written on every toggle, `-confirm`, or `WCSA_CONFIRM=1`. |
-| `HKCU\Environment` → `SSH_AUTH_SOCK` | Current-user agent endpoint saved from **Show WinSSH Settings**. New processes inherit it after the environment-change notification; restart already-open terminals and clients. |
+| `HKCU\Software\WinCryptSSHAgent` → string `UpstreamPipe` | Optional upstream named pipe. An empty value restores automatic fallback to `\\.\pipe\openssh-ssh-agent` only when WinCryptSSHAgent cannot listen on it. |
+| `HKCU\Environment` → `SSH_AUTH_SOCK`, `VANDYKE_SSH_AUTH_SOCK` | Current-user endpoints saved from **Agent Status → WinCrypt Pipe → Setup**. New processes inherit them after the environment-change notification; restart already-open terminals and clients. |
 | `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Virtualization\GuestCommunicationServices\<service-GUID>` | Hyper-V guest service registration written by `-i` (requires admin). |
 
 ### Files
@@ -203,7 +206,7 @@ Remove the following:
 - Leftover socket files: `%USERPROFILE%\wincrypt-cygwin.sock` and `wincrypt-wsl.sock`.
 - `%USERPROFILE%\WCSA_DEBUG.log` (only exists with `WCSA_DEBUG=1`).
 - The settings key `HKCU\Software\WinCryptSSHAgent`.
-- Optionally remove `HKCU\Environment\SSH_AUTH_SOCK` if it points to a WinCryptSSHAgent pipe and you do not use it for another agent.
+- Optionally remove `HKCU\Environment\SSH_AUTH_SOCK` and `HKCU\Environment\VANDYKE_SSH_AUTH_SOCK` if they point to a WinCryptSSHAgent pipe and you do not use them for another agent.
 - The `WinCryptSSHAgent` service subkey under the Hyper-V `GuestCommunicationServices` key (only if you ever ran `-i`; needs elevation).
 
 Or run it all at once in PowerShell:

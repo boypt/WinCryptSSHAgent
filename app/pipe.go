@@ -41,10 +41,15 @@ func (s *NamedPipe) Run(ctx context.Context, handler func(conn io.ReadWriteClose
 	compatListener, compatErr := winio.ListenPipe(COMPAT_NAMED_PIPE, &winio.PipeConfig{})
 	if compatErr == nil {
 		listeners = append(listeners, namedPipeListener{name: COMPAT_NAMED_PIPE, listener: compatListener})
-	} else if s.Upstream != nil {
-		s.Upstream.Enable()
 	}
 	s.setEndpointStatus(COMPAT_NAMED_PIPE, compatListener != nil)
+	if s.Upstream != nil {
+		ownedPipes := make([]string, 0, len(listeners))
+		for _, listener := range listeners {
+			ownedPipes = append(ownedPipes, listener.name)
+		}
+		s.Upstream.ConfigureRuntime(compatErr != nil, ownedPipes)
+	}
 
 	if primaryErr != nil && len(listeners) == 0 {
 		return fmt.Errorf("%s: %w", NAMED_PIPE, primaryErr)
@@ -182,52 +187,34 @@ func (*NamedPipe) AppId() AppId {
 }
 
 func (s *NamedPipe) Menu(register func(id AppId, name string, handler func())) {
-	register(s.AppId(), "Show "+s.AppId().String()+" Settings", s.onClick)
-	app := AppId(APP_SECURECRT)
-	register(app, "Show "+app.String()+" Settings", s.onClickSC)
+	register(s.AppId(), "Configure SSH Clients", s.onSetup)
 }
 
-func (s *NamedPipe) onClick() {
+func (s *NamedPipe) onSetup() {
 	if pipe := s.activeEndpoint(); pipe != "" {
-		command := fmt.Sprintf(`set SSH_AUTH_SOCK=%s`, pipe)
 		message := fmt.Sprintf(
-			"Set the current Windows user's SSH_AUTH_SOCK to:\n%s\n\nYes: save for this user\nNo: copy a command for this terminal\nCancel: do nothing",
+			"Set both variables for the current Windows user to:\n\nSSH_AUTH_SOCK=%s\nVANDYKE_SSH_AUTH_SOCK=%s\n\nClick OK to apply both settings.",
+			pipe,
 			pipe,
 		)
 		if pipe == COMPAT_NAMED_PIPE {
-			message = "Primary endpoint unavailable; using the compatibility endpoint.\n\n" + message
+			message = "The primary endpoint is unavailable; using the compatibility endpoint.\n\n" + message
 		}
-		switch utils.MessageBox(s.AppId().FullName()+" — SSH_AUTH_SOCK", message, utils.MB_YESNOCANCEL|utils.MB_ICONQUESTION) {
-		case utils.IDYES:
-			if err := utils.SetUserEnvironmentVariable("SSH_AUTH_SOCK", pipe); err != nil {
-				utils.MessageBox("Environment Error:", err.Error(), utils.MB_ICONERROR)
+		if utils.MessageBoxForeground("Pipe Setup", message, utils.MB_OKCANCEL|utils.MB_ICONQUESTION) == utils.IDOK {
+			if err := utils.SetUserEnvironmentVariables(map[string]string{
+				"SSH_AUTH_SOCK":         pipe,
+				"VANDYKE_SSH_AUTH_SOCK": pipe,
+			}); err != nil {
+				utils.MessageBoxForeground("Environment Error:", err.Error(), utils.MB_ICONERROR)
 				return
 			}
-			utils.MessageBox(
+			utils.MessageBoxForeground(
 				"Environment Updated:",
-				"SSH_AUTH_SOCK was saved for the current Windows user. Restart already-open terminals and SSH clients to pick up the new value.",
+				"SSH_AUTH_SOCK and VANDYKE_SSH_AUTH_SOCK were saved for the current Windows user. Restart already-open terminals and SSH clients to pick up the new values.",
 				utils.MB_ICONINFORMATION,
 			)
-		case utils.IDNO:
-			utils.SetClipBoard(command)
-			utils.MessageBox("Copied:", "The command was copied to the clipboard.", utils.MB_ICONINFORMATION)
 		}
 	} else {
-		utils.MessageBox("Error:", s.AppId().String()+" agent doesn't work!", utils.MB_ICONWARNING)
-	}
-}
-
-func (s *NamedPipe) onClickSC() {
-	if pipe := s.activeEndpoint(); pipe != "" {
-		help := fmt.Sprintf(`setx "VANDYKE_SSH_AUTH_SOCK" "%s"`, pipe)
-		message := help
-		if pipe == COMPAT_NAMED_PIPE {
-			message = "Primary endpoint unavailable; using the compatibility endpoint.\n\n" + help
-		}
-		if utils.MessageBox(s.AppId().FullName()+" (OK to copy):", message, utils.MB_OKCANCEL) == utils.IDOK {
-			utils.SetClipBoard(help)
-		}
-	} else {
-		utils.MessageBox("Error:", s.AppId().String()+" agent doesn't work!", utils.MB_ICONWARNING)
+		utils.MessageBoxForeground("Pipe Setup Error:", "The named-pipe agent is unavailable.", utils.MB_ICONWARNING)
 	}
 }

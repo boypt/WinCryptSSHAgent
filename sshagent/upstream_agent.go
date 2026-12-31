@@ -4,8 +4,8 @@ import (
 	"bytes"
 	"fmt"
 	"net"
+	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/Microsoft/go-winio"
@@ -17,12 +17,20 @@ import (
 const upstreamDialTimeout = 2 * time.Second
 
 // UpstreamAgent exposes another SSH agent listening on a named pipe as an
-// optional backend. It is enabled only when this process could not listen on
-// the pipe itself, so the other agent owns it. Each operation dials afresh, so
-// an upstream that stops or restarts only affects the requests in flight.
+// optional backend. A configured pipe takes precedence; otherwise, the legacy
+// OpenSSH pipe is used automatically when this process cannot own it. Each
+// operation dials afresh, so an upstream that stops or restarts only affects
+// the requests in flight.
 type UpstreamAgent struct {
-	path    string
-	enabled atomic.Bool
+	defaultPath    string
+	configuredPath string
+	path           string
+	enabled        bool
+	autoEnabled    bool
+	runtimeReady   bool
+	ownedPipes     map[string]struct{}
+	configError    string
+	generation     uint64
 
 	mu    sync.Mutex
 	state upstreamState
@@ -37,18 +45,101 @@ const (
 )
 
 func NewUpstreamAgent(path string) *UpstreamAgent {
-	return &UpstreamAgent{path: path}
+	return &UpstreamAgent{
+		defaultPath: path,
+		path:        path,
+		ownedPipes:  make(map[string]struct{}),
+	}
 }
 
-func (u *UpstreamAgent) Enable() {
-	u.enabled.Store(true)
-}
-
-// setReachable records the upstream's reachability. The user is notified only
-// on the transition from reachable to unreachable; the next outage notifies
-// again once the upstream has been reachable once more.
-func (u *UpstreamAgent) setReachable(reachable bool, notifyUser bool) {
+// ConfigureRuntime tells the agent whether automatic fallback is needed and
+// which named pipes are owned by this process. A configured upstream overrides
+// automatic fallback, but must never point back to one of our own listeners.
+func (u *UpstreamAgent) ConfigureRuntime(autoEnabled bool, ownedPipes []string) {
 	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.autoEnabled = autoEnabled
+	u.runtimeReady = true
+	u.ownedPipes = make(map[string]struct{}, len(ownedPipes))
+	for _, path := range ownedPipes {
+		u.ownedPipes[normalizePipePath(path)] = struct{}{}
+	}
+	u.refreshLocked()
+}
+
+// ConfigurePipe sets an explicit upstream named pipe. An empty value restores
+// the automatic legacy-pipe fallback behavior.
+func (u *UpstreamAgent) ConfigurePipe(path string) error {
+	path = strings.TrimSpace(path)
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.configuredPath = path
+	u.refreshLocked()
+	if u.configError != "" {
+		return fmt.Errorf("%s", u.configError)
+	}
+	return nil
+}
+
+func NormalizeUpstreamPipePath(path string) (string, error) {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return "", nil
+	}
+	if strings.ContainsRune(path, '\x00') ||
+		!strings.HasPrefix(strings.ToLower(path), `\\.\pipe\`) ||
+		strings.TrimSpace(path[len(`\\.\pipe\`):]) == "" ||
+		strings.ContainsAny(path[len(`\\.\pipe\`):], `\/`) {
+		return path, fmt.Errorf("enter a named pipe path such as \\\\.\\pipe\\agent")
+	}
+	return path, nil
+}
+
+func normalizePipePath(path string) string {
+	return strings.ToLower(strings.TrimRight(strings.TrimSpace(path), `\`))
+}
+
+func (u *UpstreamAgent) refreshLocked() {
+	u.path = u.defaultPath
+	u.configError = ""
+	if u.configuredPath != "" {
+		u.path = u.configuredPath
+		if _, err := NormalizeUpstreamPipePath(u.configuredPath); err != nil {
+			u.configError = err.Error()
+		} else if _, owned := u.ownedPipes[normalizePipePath(u.configuredPath)]; owned {
+			u.configError = "the configured pipe is already owned by WinCryptSSHAgent"
+		}
+		u.enabled = u.runtimeReady && u.configError == ""
+	} else {
+		u.enabled = u.runtimeReady && u.autoEnabled
+	}
+	u.generation++
+	u.state = upstreamNotChecked
+}
+
+func (u *UpstreamAgent) ConfiguredPipe() string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.configuredPath
+}
+
+// Target describes the pipe that is configured or would be used by automatic
+// fallback. It is intended for display, not for dialing.
+func (u *UpstreamAgent) Target() string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.configuredPath != "" {
+		return u.configuredPath
+	}
+	return u.defaultPath + " (automatic)"
+}
+
+func (u *UpstreamAgent) setReachableFor(generation uint64, path string, reachable bool, notifyUser bool) {
+	u.mu.Lock()
+	if generation != u.generation {
+		u.mu.Unlock()
+		return
+	}
 	previous := u.state
 	if reachable {
 		u.state = upstreamAvailable
@@ -60,19 +151,24 @@ func (u *UpstreamAgent) setReachable(reachable bool, notifyUser bool) {
 	if notifyUser && !reachable && previous == upstreamAvailable {
 		utils.Notify(
 			"External Agent Unavailable",
-			fmt.Sprintf("The SSH agent on %s is no longer reachable. Its keys are unavailable until it returns.", u.path),
+			fmt.Sprintf("The SSH agent on %s is no longer reachable. Its keys are unavailable until it returns.", path),
 		)
 	}
 }
 
 // Status returns the last observed upstream state without performing I/O.
 func (u *UpstreamAgent) Status() string {
-	if !u.enabled.Load() {
-		return "Not configured"
-	}
-
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	if u.configError != "" {
+		return "Invalid pipe"
+	}
+	if !u.runtimeReady && u.configuredPath != "" {
+		return "Checking"
+	}
+	if !u.enabled {
+		return "Not configured"
+	}
 	switch u.state {
 	case upstreamAvailable:
 		return "Available"
@@ -86,12 +182,18 @@ func (u *UpstreamAgent) Status() string {
 func (u *UpstreamAgent) Available() bool {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	return u.enabled.Load() && u.state == upstreamAvailable
+	return u.enabled && u.state == upstreamAvailable
 }
 
-func (u *UpstreamAgent) connect() (net.Conn, error) {
+func connect(path string) (net.Conn, error) {
 	timeout := upstreamDialTimeout
-	return winio.DialPipe(u.path, &timeout)
+	return winio.DialPipe(path, &timeout)
+}
+
+func (u *UpstreamAgent) snapshot() (path string, generation uint64, enabled bool) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.path, u.generation, u.enabled
 }
 
 // Probe refreshes the status without emitting a balloon notification. It is
@@ -107,22 +209,23 @@ func (u *UpstreamAgent) List() ([]*agent.Key, error) {
 }
 
 func (u *UpstreamAgent) list(notifyUser bool) ([]*agent.Key, error) {
-	if !u.enabled.Load() {
+	path, generation, enabled := u.snapshot()
+	if !enabled {
 		return nil, nil
 	}
-	conn, err := u.connect()
+	conn, err := connect(path)
 	if err != nil {
-		u.setReachable(false, notifyUser)
+		u.setReachableFor(generation, path, false, notifyUser)
 		return nil, err
 	}
 	defer conn.Close()
 	if err := conn.SetDeadline(time.Now().Add(upstreamDialTimeout)); err != nil {
-		u.setReachable(false, notifyUser)
+		u.setReachableFor(generation, path, false, notifyUser)
 		return nil, err
 	}
 	keys, err := agent.NewClient(conn).List()
 	_ = conn.SetDeadline(time.Time{})
-	u.setReachable(err == nil, notifyUser)
+	u.setReachableFor(generation, path, err == nil, notifyUser)
 	return keys, err
 }
 
@@ -130,28 +233,29 @@ func (u *UpstreamAgent) list(notifyUser bool) ([]*agent.Key, error) {
 // Every failure to find the key is reported as ErrKeyNotFound; a key that is
 // present but refused (confirmation denied, upstream error) returns its error.
 func (u *UpstreamAgent) SignWithSource(key ssh.PublicKey, data []byte, flags agent.SignatureFlags, source string) (*ssh.Signature, error) {
-	if !u.enabled.Load() {
+	path, generation, enabled := u.snapshot()
+	if !enabled {
 		return nil, ErrKeyNotFound
 	}
-	conn, err := u.connect()
+	conn, err := connect(path)
 	if err != nil {
-		u.setReachable(false, true)
+		u.setReachableFor(generation, path, false, true)
 		return nil, fmt.Errorf("%w: %v", ErrKeyNotFound, err)
 	}
 	defer conn.Close()
 
 	client := agent.NewClient(conn)
 	if err := conn.SetDeadline(time.Now().Add(upstreamDialTimeout)); err != nil {
-		u.setReachable(false, true)
+		u.setReachableFor(generation, path, false, true)
 		return nil, fmt.Errorf("%w: %v", ErrKeyNotFound, err)
 	}
 	keys, err := client.List()
 	_ = conn.SetDeadline(time.Time{})
 	if err != nil {
-		u.setReachable(false, true)
+		u.setReachableFor(generation, path, false, true)
 		return nil, fmt.Errorf("%w: %v", ErrKeyNotFound, err)
 	}
-	u.setReachable(true, true)
+	u.setReachableFor(generation, path, true, true)
 
 	comment, found := upstreamKeyComment(keys, key)
 	if !found {

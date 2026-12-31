@@ -57,7 +57,7 @@ func (s *WSL) Run(ctx context.Context, handler func(conn io.ReadWriteCloser)) er
 	s.status.SetListening()
 	defer s.status.SetUnavailable()
 	if !fallback {
-		s.help = fmt.Sprintf("export SSH_AUTH_SOCK=" + winPath2Unix(path))
+		s.help = "export SSH_AUTH_SOCK=" + winPath2Unix(path)
 	} else {
 		s.help = fmt.Sprintf("socat UNIX-LISTEN:/tmp/ssh-capi-agent.sock,reuseaddr,fork TCP:localhost:%d &\n", l.Addr().(*net.TCPAddr).Port)
 		s.help += "export SSH_AUTH_SOCK=/tmp/ssh-capi-agent.sock"

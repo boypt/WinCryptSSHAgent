@@ -35,8 +35,8 @@ var (
 	agentBuildHash = ""
 )
 
-// upstreamAgent forwards to an existing agent on the legacy OpenSSH pipe when
-// this process cannot own that pipe itself.
+// upstreamAgent forwards to the configured pipe, or automatically falls back
+// to the legacy OpenSSH pipe when this process cannot own that pipe itself.
 var (
 	upstreamAgent = sshagent.NewUpstreamAgent(app.COMPAT_NAMED_PIPE)
 	namedPipeApp  = &app.NamedPipe{Upstream: upstreamAgent}
@@ -61,6 +61,8 @@ var installHVService = flag.Bool("i", false, "Install Hyper-V Guest Communicatio
 var disableCapi = flag.Bool("disable-capi", false, "Disable Windows Crypto API")
 var disablePINCache = flag.Bool("disable-pin-cache", false, "Clear the Smart Card PIN Cache after each operation")
 var confirmRequired = flag.Bool("confirm", false, "Require user confirmation before signing (or set WCSA_CONFIRM=1)")
+
+const setupUpstreamPipe = 1001
 
 func installService() {
 	if !utils.IsAdmin() {
@@ -145,6 +147,9 @@ func main() {
 		utils.MessageBox("Warning:", "WinCryptSSHAgent is already running!", utils.MB_ICONWARNING)
 		return
 	}
+	if err := upstreamAgent.ConfigurePipe(utils.LoadUpstreamPipeFromRegistry()); err != nil {
+		log.Printf("configured upstream pipe: %v", err)
+	}
 
 	// Confirm mode resolution: explicit flag/env wins; otherwise fall back to the
 	// persisted registry state; otherwise default to Auto Confirm.
@@ -222,19 +227,73 @@ func main() {
 	// buildMenu (re)builds the tray menu so the "•" marker always reflects the
 	// current confirm mode. CreateMenu replaces the notifier's item list, which
 	// the library turns into a fresh native popup on every right-click.
-	showAgentStatus := func() {
+	runSetup := func(id app.AppId) {
+		if handler := menu.SetupHandler(id); handler != nil {
+			handler()
+		}
+	}
+	setupUpstream := func() {
+		current := upstreamAgent.ConfiguredPipe()
+		path, accepted, err := utils.PromptUpstreamPipe(current)
+		if err != nil {
+			utils.MessageBoxForeground("Upstream Setup Error:", err.Error(), utils.MB_ICONERROR)
+			return
+		}
+		if !accepted {
+			return
+		}
+		path, err = sshagent.NormalizeUpstreamPipePath(path)
+		if err != nil {
+			utils.MessageBoxForeground("Invalid Pipe:", err.Error(), utils.MB_ICONWARNING)
+			return
+		}
+		if err := upstreamAgent.ConfigurePipe(path); err != nil {
+			_ = upstreamAgent.ConfigurePipe(current)
+			utils.MessageBoxForeground("Invalid Pipe:", err.Error(), utils.MB_ICONWARNING)
+			return
+		}
+		if err := utils.SaveUpstreamPipeToRegistry(path); err != nil {
+			_ = upstreamAgent.ConfigurePipe(current)
+			utils.MessageBoxForeground("Upstream Setup Error:", err.Error(), utils.MB_ICONERROR)
+		}
+	}
+	statusRows := func() []utils.AgentStatusRow {
 		upstreamAgent.Probe()
-		rows := []utils.AgentStatusRow{
-			{Name: "WinCrypt Pipe", Status: namedPipeApp.EndpointStatus(app.NAMED_PIPE)},
+		setupID := func(id app.AppId) int {
+			if menu.SetupHandler(id) == nil {
+				return 0
+			}
+			return int(id)
+		}
+		return []utils.AgentStatusRow{
+			{Name: "WinCrypt Pipe", Status: namedPipeApp.EndpointStatus(app.NAMED_PIPE), SetupID: setupID(app.APP_WINSSH)},
 			{Name: "OpenSSH Pipe", Status: namedPipeApp.EndpointStatus(app.COMPAT_NAMED_PIPE)},
-			{Name: "WSL1 Agent", Status: wslApp.Status()},
-			{Name: "Cygwin Agent", Status: cygwinApp.Status()},
-			{Name: "Hyper-V / WSL2 Agent", Status: vsockApp.Status()},
+			{Name: "WSL1 Agent", Status: wslApp.Status(), SetupID: setupID(app.APP_WSL)},
+			{Name: "Cygwin Agent", Status: cygwinApp.Status(), SetupID: setupID(app.APP_CYGWIN)},
+			{Name: "Hyper-V / WSL2 Agent", Status: vsockApp.Status(), SetupID: setupID(app.APP_WSL2)},
 			{Name: "Pageant Agent", Status: pageantApp.Status()},
 			{Name: "XShell Agent", Status: xshellApp.Status()},
-			{Name: "Upstream Agent (OpenSSH Pipe)", Status: upstreamAgent.Status(), GroupBreak: true},
+			{
+				Name:       "Upstream Agent",
+				Status:     upstreamAgent.Status(),
+				Detail:     upstreamAgent.Target(),
+				SetupID:    setupUpstreamPipe,
+				GroupBreak: true,
+			},
 		}
-		if err := utils.ShowAgentStatusWindow("Agent Status", rows); err != nil {
+	}
+	onAgentSetup := func(id int) []utils.AgentStatusRow {
+		switch id {
+		case setupUpstreamPipe:
+			setupUpstream()
+		default:
+			runSetup(app.AppId(id))
+		}
+		return statusRows()
+	}
+	showAgentStatus := func() {
+		rows := statusRows()
+		if err := utils.ShowAgentStatusWindow("Agent Status", rows, onAgentSetup); err != nil {
 			log.Printf("agent status window: %v", err)
 			utils.MessageBoxForeground(
 				"Agent Status",
@@ -246,6 +305,7 @@ func main() {
 
 	buildMenu := func() {
 		menu.menu = sysTray.CreateMenu()
+		menu.ResetSetups()
 		for _, v := range applications {
 			v.Menu(menu.Register)
 		}
