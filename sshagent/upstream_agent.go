@@ -70,7 +70,7 @@ func (u *UpstreamAgent) ConfigureRuntime(autoEnabled bool, ownedPipes []string) 
 // ConfigurePipe sets an explicit upstream named pipe. An empty value restores
 // the automatic legacy-pipe fallback behavior.
 func (u *UpstreamAgent) ConfigurePipe(path string) error {
-	path = strings.TrimSpace(path)
+	path, _ = NormalizeUpstreamPipePath(path)
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.configuredPath = path
@@ -83,6 +83,7 @@ func (u *UpstreamAgent) ConfigurePipe(path string) error {
 
 func NormalizeUpstreamPipePath(path string) (string, error) {
 	path = strings.TrimSpace(path)
+	path = strings.ReplaceAll(path, "/", `\`)
 	if path == "" {
 		return "", nil
 	}
