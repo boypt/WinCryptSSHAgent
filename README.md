@@ -78,7 +78,7 @@ Additionally, you may make a shortcut of this application to the startup folder.
 
 **Agent Status → WinCrypt Pipe → Setup** sets both Windows OpenSSH and SecureCRT environment variables to the active named-pipe endpoint with one confirmation.
 
-Select **Agent Status** in the tray menu to see the status of the named pipes, WSL1, Cygwin, Hyper-V / WSL2, Pageant, and XShell transports. Setup actions are available from the relevant rows and leave the status window open. The pipe setup sets both client variables together, targeting the currently active named-pipe endpoint.
+Select **Agent Status** in the tray menu to see the status of the named pipes, WSL1, Cygwin, Hyper-V / WSL2, Pageant, and XShell transports. Hover over a row to see technical details. Setup actions are available from the relevant rows and leave the status window open. The pipe setup sets both client variables together, targeting the currently active named-pipe endpoint.
 
 The upstream agent uses the OpenSSH named pipe automatically when that pipe is already occupied. Use **Setup** on its status row to select a different named pipe. Clear the value or choose **Use Default** to restore automatic behavior. WSL2 uses the Hyper-V vsock service.
 
@@ -128,7 +128,7 @@ If you want to work with OpenSSH certificates, you should put your OpenSSH Certi
 
 By default the agent runs in **Auto Confirm** mode: signing requests from SSH clients are authorized immediately.
 
-Switch to **Manual Confirm** from the tray menu (`•` marks the current mode) to review every signing request in a Yes/No dialog before it is authorized.
+Use the **Auto Confirm** checkbox in the **Agent Status** window to change the mode: checked means automatic signing; unchecked means Manual Confirm, which reviews each request in a Yes/No dialog.
 
 - The selected mode is persisted in the registry at `HKCU\Software\WinCryptSSHAgent` (`ConfirmRequired`), so it survives restarts.
 - Start with `-confirm` or set `WCSA_CONFIRM=1` to force Manual Confirm; this overrides the registry and updates it.
