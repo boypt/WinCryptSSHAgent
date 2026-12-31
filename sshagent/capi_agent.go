@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"crypto/rand"
 	"fmt"
-	"github.com/buptczq/WinCryptSSHAgent/capi"
-	"github.com/buptczq/WinCryptSSHAgent/utils"
-	"golang.org/x/crypto/ssh"
-	"golang.org/x/crypto/ssh/agent"
 	"os"
 	"sync"
+	"time"
+
+	"github.com/buptczq/WinCryptSSHAgent/capi"
+	"github.com/buptczq/WinCryptSSHAgent/utils"
+
+	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/agent"
 )
 
 type sshKey struct {
@@ -26,6 +29,7 @@ type CAPIAgent struct {
 	keys               []*sshKey
 	SmartCardLogonOnly bool
 	DisableAutoLoad    bool
+	TouchNotification  bool
 	autoLoadSuppressed bool
 	clearGeneration    uint64
 }
@@ -330,7 +334,9 @@ func (s *CAPIAgent) SignWithSource(key ssh.PublicKey, data []byte, flags agent.S
 	}
 
 	if flags == 0 {
-		sign, err := matched.signer.Sign(rand.Reader, data)
+		sign, err := signWithTouchNotification(s.TouchNotification, matched.comment, func() (*ssh.Signature, error) {
+			return matched.signer.Sign(rand.Reader, data)
+		})
 		if err == nil {
 			s.signed(matched.comment, source)
 		}
@@ -350,11 +356,55 @@ func (s *CAPIAgent) SignWithSource(key ssh.PublicKey, data []byte, flags agent.S
 	default:
 		return nil, fmt.Errorf("agent: unsupported signature flags: %d", flags)
 	}
-	sign, err := algorithmSigner.SignWithAlgorithm(rand.Reader, data, algorithm)
+	sign, err := signWithTouchNotification(s.TouchNotification, matched.comment, func() (*ssh.Signature, error) {
+		return algorithmSigner.SignWithAlgorithm(rand.Reader, data, algorithm)
+	})
 	if err == nil {
 		s.signed(matched.comment, source)
 	}
 	return sign, err
+}
+
+func signWithTouchNotification(enabled bool, comment string, sign func() (*ssh.Signature, error)) (*ssh.Signature, error) {
+	stop := func() {}
+	if enabled {
+		stop = notifyTouchPrompt(comment)
+	}
+	defer stop()
+	return sign()
+}
+
+// notifyTouchPrompt shows a delayed reminder for slow CAPI signatures. Windows
+// does not report whether a provider is specifically waiting for physical touch.
+func notifyTouchPrompt(comment string) func() {
+	done := make(chan struct{})
+	var cancelOnce sync.Once
+	var mu sync.Mutex
+	cancelled := false
+	go func() {
+		timer := time.NewTimer(1500 * time.Millisecond)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+			mu.Lock()
+			defer mu.Unlock()
+			if !cancelled {
+				utils.Notify(
+					"Touch Security Key",
+					fmt.Sprintf("If your security key is waiting, touch it to sign with <%s>.", comment),
+				)
+			}
+		case <-done:
+		}
+	}()
+	return func() {
+		cancelOnce.Do(func() {
+			mu.Lock()
+			cancelled = true
+			mu.Unlock()
+			close(done)
+		})
+	}
 }
 
 func (*CAPIAgent) Add(key agent.AddedKey) error {
