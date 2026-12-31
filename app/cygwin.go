@@ -16,7 +16,7 @@ import (
 )
 
 type Cygwin struct {
-	running  bool
+	status   ListenerStatus
 	sockfile string
 }
 
@@ -65,6 +65,7 @@ func cygwinHandshake(conn net.Conn, uuid []byte) error {
 }
 
 func (s *Cygwin) Run(ctx context.Context, handler func(conn io.ReadWriteCloser)) error {
+	s.status.SetUnavailable()
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
@@ -86,7 +87,8 @@ func (s *Cygwin) Run(ctx context.Context, handler func(conn io.ReadWriteCloser))
 	if err != nil {
 		return err
 	}
-	s.running = true
+	s.status.SetListening()
+	defer s.status.SetUnavailable()
 
 	wg := new(sync.WaitGroup)
 	// context cancelled
@@ -122,12 +124,16 @@ func (*Cygwin) AppId() AppId {
 	return APP_CYGWIN
 }
 
+func (s *Cygwin) Status() string {
+	return s.status.String()
+}
+
 func (s *Cygwin) Menu(register func(id AppId, name string, handler func())) {
 	register(s.AppId(), "Show "+s.AppId().String()+" Settings", s.onClick)
 }
 
 func (s *Cygwin) onClick() {
-	if s.running {
+	if s.status.IsListening() {
 		help := fmt.Sprintf(`export SSH_AUTH_SOCK="%s"`, s.sockfile)
 		if utils.MessageBox(s.AppId().FullName()+" (OK to copy):", help, utils.MB_OKCANCEL) == utils.IDOK {
 			utils.SetClipBoard(help)

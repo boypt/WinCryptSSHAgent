@@ -13,8 +13,8 @@ import (
 )
 
 type WSL struct {
-	running bool
-	help    string
+	status ListenerStatus
+	help   string
 }
 
 func listenUnixSock(filename string) (string, net.Listener, error) {
@@ -40,6 +40,7 @@ func winPath2Unix(path string) string {
 }
 
 func (s *WSL) Run(ctx context.Context, handler func(conn io.ReadWriteCloser)) error {
+	s.status.SetUnavailable()
 	fallback := false
 	// try to listen unix sock (Win10 1803)
 	path, l, err := listenUnixSock(WSL_SOCK)
@@ -53,7 +54,8 @@ func (s *WSL) Run(ctx context.Context, handler func(conn io.ReadWriteCloser)) er
 	}
 	defer l.Close()
 
-	s.running = true
+	s.status.SetListening()
+	defer s.status.SetUnavailable()
 	if !fallback {
 		s.help = fmt.Sprintf("export SSH_AUTH_SOCK=" + winPath2Unix(path))
 	} else {
@@ -90,12 +92,16 @@ func (*WSL) AppId() AppId {
 	return APP_WSL
 }
 
+func (s *WSL) Status() string {
+	return s.status.String()
+}
+
 func (s *WSL) Menu(register func(id AppId, name string, handler func())) {
 	register(s.AppId(), "Show "+s.AppId().String()+" Settings", s.onClick)
 }
 
 func (s *WSL) onClick() {
-	if s.running {
+	if s.status.IsListening() {
 		if utils.MessageBox(s.AppId().FullName()+" (OK to copy):", s.help, utils.MB_OKCANCEL) == utils.IDOK {
 			utils.SetClipBoard(s.help)
 		}

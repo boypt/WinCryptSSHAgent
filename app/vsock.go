@@ -22,7 +22,7 @@ var (
 //$service.SetValue("ElementName", $friendlyName)
 
 type VSock struct {
-	running bool
+	status ListenerStatus
 }
 
 type vSockWorker struct {
@@ -136,14 +136,17 @@ func (s *VSock) wsl2Watcher(ctx context.Context, handler func(conn io.ReadWriteC
 func (s *VSock) Run(ctx context.Context, handler func(conn io.ReadWriteCloser)) error {
 	isHV := ctx.Value("hv").(bool)
 	if isHV {
+		s.status.SetInactive()
 		return nil
 	}
 
 	if !utils.CheckHvSocket() {
+		s.status.SetUnavailable()
 		return nil
 	}
 
 	if !utils.CheckHVService() {
+		s.status.SetUnavailable()
 		return nil
 	}
 
@@ -152,10 +155,12 @@ func (s *VSock) Run(ctx context.Context, handler func(conn io.ReadWriteCloser)) 
 		ServiceID: utils.HyperVServiceGUID,
 	})
 	if err != nil {
+		s.status.SetUnavailable()
 		return err
 	}
 
-	s.running = true
+	s.status.SetListening()
+	defer s.status.SetUnavailable()
 	defer pipe.Close()
 
 	go s.wsl2Watcher(ctx, handler)
@@ -191,12 +196,15 @@ func (s *VSock) Menu(register func(id AppId, name string, handler func())) {
 	}
 	wsl2 := AppId(APP_WSL2)
 	register(wsl2, "Show WSL2 / Linux On Hyper-V Settings", s.onClick)
-	register(s.AppId(), "Check Hyper-V Agent Status", s.onCheckClick)
+}
+
+func (s *VSock) Status() string {
+	return s.status.String()
 }
 
 func (s *VSock) onClick() {
-	if !s.running {
-		s.checkHvService()
+	if !s.status.IsListening() {
+		s.promptInstallHVService()
 		return
 	}
 
@@ -213,16 +221,7 @@ fi`
 	}
 }
 
-func (s *VSock) onCheckClick() {
-	if !s.running {
-		s.checkHvService()
-		return
-	}
-
-	utils.MessageBox(s.AppId().FullName()+":", s.AppId().String()+" agent is working!", 0)
-}
-
-func (s *VSock) checkHvService() {
+func (s *VSock) promptInstallHVService() {
 	if utils.CheckHVService() {
 		utils.MessageBox("Error:", s.AppId().String()+" agent doesn't work!", utils.MB_ICONWARNING)
 		return

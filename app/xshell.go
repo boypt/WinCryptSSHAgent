@@ -21,15 +21,19 @@ const (
 
 type XShell struct {
 	cookie string
+	status ListenerStatus
 }
 
 func (s *XShell) Run(ctx context.Context, handler func(conn io.ReadWriteCloser)) error {
+	s.status.SetUnavailable()
 	s.cookie = utils.RandomString(7)
 	win, err := utils.NewXAgent(s.cookie)
 	if err != nil {
 		return err
 	}
 	defer win.Close()
+	s.status.SetListening()
+	defer s.status.SetUnavailable()
 
 	wg := new(sync.WaitGroup)
 	go func() {
@@ -67,6 +71,10 @@ func (s *XShell) Run(ctx context.Context, handler func(conn io.ReadWriteCloser))
 
 func (*XShell) AppId() AppId {
 	return APP_XSHELL
+}
+
+func (s *XShell) Status() string {
+	return s.status.String()
 }
 
 func (s *XShell) Menu(register func(id AppId, name string, handler func())) {

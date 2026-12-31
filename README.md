@@ -78,6 +78,8 @@ Additionally, you may make a shortcut of this application to the startup folder.
 
 For Windows OpenSSH clients, **Show WinSSH Settings** can save the active named-pipe endpoint in the current user's `SSH_AUTH_SOCK` environment variable.
 
+Select **Agent Status** in the tray menu to see the status of the named pipes, WSL1, Cygwin, Hyper-V / WSL2, Pageant, and XShell transports. WSL2 uses the Hyper-V vsock service. The upstream agent currently uses the OpenSSH named pipe; SecureCRT also uses that pipe.
+
 Note: Some SSH clients using Pageant Protocol, e.g., Putty, XShell and Jetbrains, needn't any setting in system wide, thus you can't see Pageant in the menu.
 
 Check [Yubikey with WSL tutorial](doc/wsl_tutorial.md) to start using Yubikey with SSH on WSL.

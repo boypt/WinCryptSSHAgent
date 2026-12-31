@@ -37,16 +37,24 @@ var (
 
 // upstreamAgent forwards to an existing agent on the legacy OpenSSH pipe when
 // this process cannot own that pipe itself.
-var upstreamAgent = sshagent.NewUpstreamAgent(app.COMPAT_NAMED_PIPE)
+var (
+	upstreamAgent = sshagent.NewUpstreamAgent(app.COMPAT_NAMED_PIPE)
+	namedPipeApp  = &app.NamedPipe{Upstream: upstreamAgent}
+	wslApp        = new(app.WSL)
+	vsockApp      = new(app.VSock)
+	cygwinApp     = new(app.Cygwin)
+	pageantApp    = new(app.Pageant)
+	xshellApp     = new(app.XShell)
+)
 
 var applications = []app.Application{
 	new(app.PubKeyView),
-	new(app.WSL),
-	new(app.VSock),
-	new(app.Cygwin),
-	&app.NamedPipe{Upstream: upstreamAgent},
-	new(app.Pageant),
-	new(app.XShell),
+	wslApp,
+	vsockApp,
+	cygwinApp,
+	namedPipeApp,
+	pageantApp,
+	xshellApp,
 }
 
 var installHVService = flag.Bool("i", false, "Install Hyper-V Guest Communication Services")
@@ -121,25 +129,24 @@ func main() {
 		return
 	}
 
-    // 单实例保护
-    // 注意：-i 安装模式已在上面提前返回，不受单例限制，
-    // 否则托盘常驻时提权子进程会被误判为第二实例而拦截。
-    mutex, err := windows.CreateMutex(nil, false, windows.StringToUTF16Ptr("WinCryptSSHAgent_SingleInstance"))  
-    if err != nil {  
-	utils.MessageBox("Warning:", "WinCryptSSHAgent is already running!: "+err.Error(),  utils.MB_ICONWARNING)  
-        return  
-    }  
-    defer windows.CloseHandle(mutex)  
-      
-    // 检查是否已有实例运行  
-    result, err := windows.WaitForSingleObject(mutex, 0)  
-    if err != nil || result != windows.WAIT_OBJECT_0 {  
-        utils.MessageBox("Warning:", "WinCryptSSHAgent is already running!", utils.MB_ICONWARNING)  
-        return  
-    }  
+	// 单实例保护
+	// 注意：-i 安装模式已在上面提前返回，不受单例限制，
+	// 否则托盘常驻时提权子进程会被误判为第二实例而拦截。
+	mutex, err := windows.CreateMutex(nil, false, windows.StringToUTF16Ptr("WinCryptSSHAgent_SingleInstance"))
+	if err != nil {
+		utils.MessageBox("Warning:", "WinCryptSSHAgent is already running!: "+err.Error(), utils.MB_ICONWARNING)
+		return
+	}
+	defer windows.CloseHandle(mutex)
 
+	// 检查是否已有实例运行
+	result, err := windows.WaitForSingleObject(mutex, 0)
+	if err != nil || result != windows.WAIT_OBJECT_0 {
+		utils.MessageBox("Warning:", "WinCryptSSHAgent is already running!", utils.MB_ICONWARNING)
+		return
+	}
 
-    // Confirm mode resolution: explicit flag/env wins; otherwise fall back to the
+	// Confirm mode resolution: explicit flag/env wins; otherwise fall back to the
 	// persisted registry state; otherwise default to Auto Confirm.
 	manualConfirm := *confirmRequired || os.Getenv("WCSA_CONFIRM") == "1"
 	if manualConfirm {
@@ -215,11 +222,35 @@ func main() {
 	// buildMenu (re)builds the tray menu so the "•" marker always reflects the
 	// current confirm mode. CreateMenu replaces the notifier's item list, which
 	// the library turns into a fresh native popup on every right-click.
+	showAgentStatus := func() {
+		upstreamAgent.Probe()
+		rows := []utils.AgentStatusRow{
+			{Name: "WinCrypt Pipe", Status: namedPipeApp.EndpointStatus(app.NAMED_PIPE)},
+			{Name: "OpenSSH Pipe", Status: namedPipeApp.EndpointStatus(app.COMPAT_NAMED_PIPE)},
+			{Name: "WSL1 Agent", Status: wslApp.Status()},
+			{Name: "Cygwin Agent", Status: cygwinApp.Status()},
+			{Name: "Hyper-V / WSL2 Agent", Status: vsockApp.Status()},
+			{Name: "Pageant Agent", Status: pageantApp.Status()},
+			{Name: "XShell Agent", Status: xshellApp.Status()},
+			{Name: "Upstream Agent (OpenSSH Pipe)", Status: upstreamAgent.Status(), GroupBreak: true},
+		}
+		if err := utils.ShowAgentStatusWindow("Agent Status", rows); err != nil {
+			log.Printf("agent status window: %v", err)
+			utils.MessageBoxForeground(
+				"Agent Status",
+				utils.FormatAgentStatusRows(rows),
+				utils.MB_OK|utils.MB_ICONINFORMATION,
+			)
+		}
+	}
+
 	buildMenu := func() {
 		menu.menu = sysTray.CreateMenu()
 		for _, v := range applications {
 			v.Menu(menu.Register)
 		}
+		menu.menu.Sep()
+		menu.menu.Item("Agent Status", app.MENU_AGENT_STATUS)
 		menu.menu.Sep()
 		mark := func(checked bool) string {
 			if checked {
@@ -256,8 +287,9 @@ func main() {
 		case clicked := <-sysTray.Menu:
 			if clicked.ID == app.MENU_QUIT {
 				goto cleanup
-			}
-			if clicked.ID == app.MENU_CONFIRM_MANUAL {
+			} else if clicked.ID == app.MENU_AGENT_STATUS {
+				showAgentStatus()
+			} else if clicked.ID == app.MENU_CONFIRM_MANUAL {
 				utils.ConfirmRequired = true
 				utils.SaveConfirmToRegistry(true)
 				buildMenu()

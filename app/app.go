@@ -22,6 +22,7 @@ const (
 	MENU_CONFIRM_MANUAL
 	MENU_CONFIRM_AUTO
 	APP_IMPORT
+	MENU_AGENT_STATUS
 )
 
 type Application interface {

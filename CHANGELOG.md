@@ -7,6 +7,7 @@
 - When another agent already owns `\\.\pipe\openssh-ssh-agent`, its identities are merged into the shared agent and its signatures are forwarded to it. Every entry point (WSL, Cygwin, Pageant, XShell, Hyper-V, named pipes) gets these keys. Local keys take precedence, and private keys never leave the other agent.
 - Manual Confirm also gates signatures forwarded to the other agent.
 - A single notification is shown when the other agent becomes unreachable; the next outage notifies again after it has been reachable once more.
+- The tray menu's **Agent Status** window shows listener state for the named pipes and all agent transports, identifying the WSL1 and Hyper-V / WSL2 entries separately. The upstream agent is identified as using the OpenSSH named pipe; SecureCRT also uses that pipe.
 - Signing fallback now continues only when a backend reports that it does not hold the key. Denied confirmations and other errors are returned immediately instead of being retried against other backends.
 
 ## v1.3.0

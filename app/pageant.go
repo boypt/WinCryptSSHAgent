@@ -8,9 +8,12 @@ import (
 	"sync"
 )
 
-type Pageant struct{}
+type Pageant struct {
+	status ListenerStatus
+}
 
-func (*Pageant) Run(ctx context.Context, handler func(conn io.ReadWriteCloser)) error {
+func (s *Pageant) Run(ctx context.Context, handler func(conn io.ReadWriteCloser)) error {
+	s.status.SetUnavailable()
 	debug := false
 	if os.Getenv("WCSA_DEBUG") == "1" {
 		debug = true
@@ -20,6 +23,8 @@ func (*Pageant) Run(ctx context.Context, handler func(conn io.ReadWriteCloser)) 
 		return err
 	}
 	defer win.Close()
+	s.status.SetListening()
+	defer s.status.SetUnavailable()
 
 	wg := new(sync.WaitGroup)
 	for {
@@ -40,6 +45,10 @@ func (*Pageant) Run(ctx context.Context, handler func(conn io.ReadWriteCloser)) 
 
 func (*Pageant) AppId() AppId {
 	return APP_PAGEANT
+}
+
+func (s *Pageant) Status() string {
+	return s.status.String()
 }
 
 func (s *Pageant) Menu(register func(id AppId, name string, handler func())) {

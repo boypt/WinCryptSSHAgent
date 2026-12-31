@@ -159,7 +159,7 @@ func (s *CAPIAgent) SignWithSource(key ssh.PublicKey, data []byte, flags agent.S
 
 	if s.keys == nil {
 		if err := s.loadCerts(); err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrKeyNotFound, err)
+			return nil, err
 		}
 	}
 
