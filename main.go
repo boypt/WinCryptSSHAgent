@@ -258,9 +258,9 @@ func main() {
 	}
 	statusRows := func() []utils.AgentStatusRow {
 		upstreamAgent.Probe()
-		confirmMode := "Auto Confirm"
+		confirmMode := "Auto"
 		if utils.ConfirmRequired {
-			confirmMode = "Manual Confirm"
+			confirmMode = "Manual"
 		}
 		setupID := func(id app.AppId) int {
 			if menu.SetupHandler(id) == nil {
