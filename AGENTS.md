@@ -8,7 +8,7 @@ Windows-only SSH agent (Go) exposing Windows Certificate Store / smart-card keys
 - Prefer established, well-maintained libraries over custom implementations.
 
 ## Forked deps (windows/arm64; remove when upstream catches up)
-- `go.mod` replaces `hattya/go.notify => boypt/go.notify v0.1.1` (adds missing `windows/arm64` syscall bindings, isomorphic to amd64).
+- `go.mod` replaces `hattya/go.notify => boypt/go.notify v0.2.1` (syncs upstream v0.2.0 and adds missing `windows/arm64` syscall bindings, isomorphic to amd64).
 - Drop the replace once upstream merges/releases an equivalent (go.notify with arm64 files).
 
 ## Build & verify
