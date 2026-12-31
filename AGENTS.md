@@ -57,6 +57,7 @@ Windows-only SSH agent (Go) exposing Windows Certificate Store / smart-card keys
 ## Conventions
 
 - Per README: use GitHub issues for everything; discuss non-trivial changes in an issue before a PR.
+- Commit messages must start with a conventional type prefix such as `fix:`, `chore:`, `refactor:`, or `feat:`. Use descriptive subjects; messages are not limited to one sentence, and a body may provide additional detail.
 - Comments and some script messages are a mix of English and Chinese — match the file you're editing.
 - User-facing prompts (dialogs, toasts, menus) are English-only.
 - User-facing label for the transport origin is `Source:` (not `Channel:`) in both dialogs and notifications.

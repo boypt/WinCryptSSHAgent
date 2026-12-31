@@ -59,14 +59,16 @@ var applications = []app.Application{
 	xshellApp,
 }
 
-var installHVService = flag.Bool("i", false, "Install Hyper-V Guest Communication Services")
-var disableCapi = flag.Bool("disable-capi", false, "Disable Windows Crypto API")
-var disableCapiAutoload = flag.Bool("disable-capi-autoload", envBool("WCSA_DISABLE_CAPI_AUTOLOAD"), "Skip automatic Windows certificate-store discovery; restore selected certificates")
-var disablePINCache = flag.Bool("disable-pin-cache", false, "Clear the Smart Card PIN Cache after each operation")
-var confirmRequired = flag.Bool("confirm", false, "Require user confirmation before signing (or set WCSA_CONFIRM=1)")
-var smartCardLogonOnly = flag.Bool("smart-card-logon-only", false, "Only advertise Windows certificates with Client Authentication and Smart Card Logon EKUs")
-var touchNotify = flag.Bool("touch-notify", envBool("WCSA_TOUCH_NOTIFY"), "Show a delayed security-key touch reminder during slow CAPI signing")
-var disableAuthNotification = flag.Bool("disable-auth-notify", envBool("WCSA_DISABLE_AUTH_NOTIFY"), "Suppress successful-signing notifications")
+var (
+	installHVService        = flag.Bool("i", false, "Install Hyper-V Guest Communication Services")
+	disableCapi             = flag.Bool("disable-capi", false, "Disable Windows Crypto API")
+	disableCapiAutoload     = flag.Bool("disable-capi-autoload", envBool("WCSA_DISABLE_CAPI_AUTOLOAD"), "Skip automatic Windows certificate-store discovery; restore selected certificates")
+	disablePINCache         = flag.Bool("disable-pin-cache", false, "Clear the Smart Card PIN Cache after each operation")
+	confirmRequired         = flag.Bool("confirm", false, "Require user confirmation before signing (or set WCSA_CONFIRM=1)")
+	smartCardLogonOnly      = flag.Bool("smart-card-logon-only", false, "Only advertise Windows certificates with Client Authentication and Smart Card Logon EKUs")
+	touchNotify             = flag.Bool("touch-notify", envBool("WCSA_TOUCH_NOTIFY"), "Show a delayed security-key touch reminder during slow CAPI signing")
+	disableAuthNotification = flag.Bool("disable-auth-notify", envBool("WCSA_DISABLE_AUTH_NOTIFY"), "Suppress successful-signing notifications")
+)
 
 func envBool(name string) bool {
 	value := strings.ToLower(strings.TrimSpace(os.Getenv(name)))
@@ -119,7 +121,7 @@ func installService() {
 }
 
 func initDebugLog() {
-	if os.Getenv("WCSA_DEBUG") == "1" {
+	if envBool("WCSA_DEBUG") {
 		home, err := os.UserHomeDir()
 		if err != nil {
 			return
@@ -152,9 +154,9 @@ func main() {
 		return
 	}
 
-	// 单实例保护
-	// 注意：-i 安装模式已在上面提前返回，不受单例限制，
-	// 否则托盘常驻时提权子进程会被误判为第二实例而拦截。
+	// Single-instance protection. The -i install mode returned above and
+	// bypasses this check; otherwise, the elevated child process would be
+	// mistaken for a second instance while the tray process is running.
 	mutex, err := windows.CreateMutex(nil, false, windows.StringToUTF16Ptr("WinCryptSSHAgent_SingleInstance"))
 	if err != nil {
 		utils.MessageBox("Warning:", "WinCryptSSHAgent is already running!: "+err.Error(), utils.MB_ICONWARNING)
@@ -162,7 +164,7 @@ func main() {
 	}
 	defer windows.CloseHandle(mutex)
 
-	// 检查是否已有实例运行
+	// Check whether another instance is already running.
 	result, err := windows.WaitForSingleObject(mutex, 0)
 	if err != nil || result != windows.WAIT_OBJECT_0 {
 		utils.MessageBox("Warning:", "WinCryptSSHAgent is already running!", utils.MB_ICONWARNING)
@@ -174,7 +176,7 @@ func main() {
 
 	// Confirm mode resolution: explicit flag/env wins; otherwise fall back to the
 	// persisted registry state; otherwise default to Auto Confirm.
-	manualConfirm := *confirmRequired || os.Getenv("WCSA_CONFIRM") == "1"
+	manualConfirm := *confirmRequired || envBool("WCSA_CONFIRM")
 	if manualConfirm {
 		utils.ConfirmRequired = true
 		utils.SaveConfirmToRegistry(true)
