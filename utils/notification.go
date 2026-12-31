@@ -17,6 +17,9 @@ var (
 	notifier               notify.Notifier
 )
 
+// AuthNotificationDisabled suppresses successful-signing notifications.
+var AuthNotificationDisabled bool
+
 type msgBoxParams struct {
 	cbSize             uint32
 	hwndOwner          windows.Handle
@@ -122,6 +125,9 @@ func NotifyEvent(event, title, message string) {
 }
 
 func NotifyAuth(title, message string) {
+	if AuthNotificationDisabled {
+		return
+	}
 	NotifyEvent("auth", title, message)
 }
 

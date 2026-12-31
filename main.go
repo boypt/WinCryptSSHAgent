@@ -66,6 +66,7 @@ var disablePINCache = flag.Bool("disable-pin-cache", false, "Clear the Smart Car
 var confirmRequired = flag.Bool("confirm", false, "Require user confirmation before signing (or set WCSA_CONFIRM=1)")
 var smartCardLogonOnly = flag.Bool("smart-card-logon-only", false, "Only advertise Windows certificates with Client Authentication and Smart Card Logon EKUs")
 var touchNotify = flag.Bool("touch-notify", envBool("WCSA_TOUCH_NOTIFY"), "Show a delayed security-key touch reminder during slow CAPI signing")
+var disableAuthNotification = flag.Bool("disable-auth-notify", envBool("WCSA_DISABLE_AUTH_NOTIFY"), "Suppress successful-signing notifications")
 
 func envBool(name string) bool {
 	value := strings.ToLower(strings.TrimSpace(os.Getenv(name)))
@@ -145,6 +146,7 @@ func initDebugLog() {
 
 func main() {
 	flag.Parse()
+	utils.AuthNotificationDisabled = *disableAuthNotification
 	utils.SetProcessSystemDpiAware()
 	initDebugLog()
 	if *installHVService {
