@@ -3,6 +3,7 @@ package sshagent
 import (
 	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"sync"
@@ -95,6 +96,10 @@ func (s *CAPIAgent) loadCerts() (err error) {
 	s.keys = make([]*sshKey, 0, len(certs))
 
 	for _, cert := range certs {
+		if certificateBlocked(certificateFingerprintBytes(cert)) {
+			cert.Free()
+			continue
+		}
 		if s.SmartCardLogonOnly && !FilterCertificateSmartCardLogon(cert) {
 			cert.Free()
 			continue
@@ -173,6 +178,9 @@ func (s *CAPIAgent) addCertificate(cert *capi.Certificate, persist bool) error {
 			_ = cert.Free()
 		}
 	}()
+	if certificateBlocked(certificateFingerprintBytes(cert)) {
+		return fmt.Errorf("certificate is blocked")
+	}
 	if s.SmartCardLogonOnly && !FilterCertificateSmartCardLogon(cert) {
 		return fmt.Errorf("certificate is not valid for Smart Card Logon")
 	}
@@ -235,6 +243,185 @@ func (s *CAPIAgent) ImportCertificate() error {
 		return fmt.Errorf("certificate import cancelled because saved keys were cleared")
 	}
 	return s.addCertificate(cert, true)
+}
+
+// CertCatalogEntry describes one certificate in the user store for key
+// management display. Pubkey is independent of the freed cert context.
+type CertCatalogEntry struct {
+	Fingerprint      [sha256.Size]byte
+	Comment          string
+	Pubkey           ssh.PublicKey
+	Eligible         bool
+	IneligibleReason string
+	Blocked          bool // certificate-level blacklist
+	SavedSelected    bool // in the restore allowlist
+	Loaded           bool // currently held by the agent
+	HasSSHCert       bool // a matching ~/.ssh/*-cert.pub variant exists
+}
+
+// signerForCert builds the signer for a supported public key type.
+func signerForCert(pub ssh.PublicKey, cert *capi.Certificate) (ssh.Signer, error) {
+	switch pub.Type() {
+	case ssh.KeyAlgoRSA:
+		return &rsaSigner{pub: pub, cert: cert}, nil
+	case ssh.KeyAlgoECDSA256, ssh.KeyAlgoECDSA384, ssh.KeyAlgoECDSA521:
+		return &ecdsaSigner{pub: pub, cert: cert}, nil
+	default:
+		return nil, fmt.Errorf("unsupported Windows certificate key type: %s", pub.Type())
+	}
+}
+
+// sshCertVariantPubkey returns the public key of the OpenSSH certificate
+// variant for cert, if one is loaded from ~/.ssh.
+func sshCertVariantPubkey(cert *capi.Certificate) (ssh.PublicKey, bool) {
+	pub, err := ssh.NewPublicKey(cert.PublicKey)
+	if err != nil {
+		return nil, false
+	}
+	signer, err := signerForCert(pub, cert)
+	if err != nil {
+		return nil, false
+	}
+	key := &sshKey{cert: cert, signer: signer, comment: certDisplayName(cert)}
+	variant, err := loadSSHCertificate(key)
+	if err != nil {
+		return nil, false
+	}
+	defer variant.cert.Free()
+	return variant.signer.PublicKey(), true
+}
+
+// CatalogCertificates enumerates every user-store certificate with a private
+// key, including blocked and ineligible ones, without retaining cert contexts.
+func (s *CAPIAgent) CatalogCertificates() ([]CertCatalogEntry, error) {
+	s.waitForSavedCertificateRestore()
+	certs, err := capi.LoadUserCerts()
+	if err != nil {
+		return nil, err
+	}
+	saved := make(map[[sha256.Size]byte]struct{})
+	for _, fp := range decodeCertificateFingerprints(readSavedSources(savedCAPIKeysValue)) {
+		saved[fp] = struct{}{}
+	}
+	blocked := blockedCertificateSet()
+
+	s.mu.Lock()
+	loaded := make(map[string]struct{})
+	for _, k := range s.keys {
+		loaded[string(k.signer.PublicKey().Marshal())] = struct{}{}
+	}
+	s.mu.Unlock()
+
+	entries := make([]CertCatalogEntry, 0, len(certs))
+	for _, cert := range certs {
+		pub, pubErr := ssh.NewPublicKey(cert.PublicKey)
+		if pubErr != nil {
+			_ = cert.Free()
+			continue
+		}
+		fp := certificateFingerprintBytes(cert)
+		entry := CertCatalogEntry{
+			Fingerprint:   fp,
+			Comment:       certDisplayName(cert),
+			Pubkey:        pub,
+			Blocked:       func() bool { _, ok := blocked[fp]; return ok }(),
+			SavedSelected: func() bool { _, ok := saved[fp]; return ok }(),
+			Loaded:        func() bool { _, ok := loaded[string(pub.Marshal())]; return ok }(),
+		}
+		switch {
+		case s.SmartCardLogonOnly && !FilterCertificateSmartCardLogon(cert):
+			entry.IneligibleReason = "Needs Client Authentication + Smart Card Logon EKU"
+		case !FilterCertificateEKU(cert):
+			entry.IneligibleReason = "EKU not valid for SSH authentication"
+		default:
+			if _, err := signerForCert(pub, cert); err != nil {
+				entry.IneligibleReason = err.Error()
+			}
+		}
+		entry.Eligible = entry.IneligibleReason == ""
+		if entry.Eligible {
+			_, entry.HasSSHCert = sshCertVariantPubkey(cert)
+		}
+		entries = append(entries, entry)
+		_ = cert.Free()
+	}
+	return entries, nil
+}
+
+func (s *CAPIAgent) removeLoadedByCertFingerprint(fp [sha256.Size]byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.clearGeneration++
+	kept := s.keys[:0]
+	var firstErr error
+	for _, k := range s.keys {
+		if certificateFingerprintBytes(k.cert) == fp {
+			if err := k.cert.Free(); firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		kept = append(kept, k)
+	}
+	s.keys = kept
+	return firstErr
+}
+
+func loadCertificateByFingerprint(fp [sha256.Size]byte) (*capi.Certificate, error) {
+	certs, err := capi.LoadUserCertsBySHA256([][sha256.Size]byte{fp})
+	if err != nil || len(certs) == 0 {
+		return nil, err
+	}
+	for _, extra := range certs[1:] {
+		_ = extra.Free()
+	}
+	return certs[0], nil
+}
+
+// SetCertificateBlocked toggles a certificate in the certificate blacklist
+// (and, for the pubkey-level blacklist, its plain and SSH-cert-variant public
+// keys). Blocking unloads the certificate immediately. Unblocking reloads it
+// under auto-load, or restores the saved selection under disabled auto-load.
+func (s *CAPIAgent) SetCertificateBlocked(fp [sha256.Size]byte, blocked bool) error {
+	savedKeyOperationMu.Lock()
+	defer savedKeyOperationMu.Unlock()
+
+	if err := SetBlockedCertificate(fp, blocked); err != nil {
+		return err
+	}
+	// Mirror the toggle at pubkey level so every source is filtered alike.
+	if cert, err := loadCertificateByFingerprint(fp); err == nil && cert != nil {
+		defer cert.Free()
+		if pub, err := ssh.NewPublicKey(cert.PublicKey); err == nil {
+			if err := SetBlockedPubkey(PubkeyFingerprint(pub.Marshal()), blocked); err != nil {
+				return err
+			}
+			if variantPub, ok := sshCertVariantPubkey(cert); ok && !bytes.Equal(variantPub.Marshal(), pub.Marshal()) {
+				if err := SetBlockedPubkey(PubkeyFingerprint(variantPub.Marshal()), blocked); err != nil {
+					return err
+				}
+			}
+		}
+	}
+
+	if blocked {
+		return s.removeLoadedByCertFingerprint(fp)
+	}
+	if !s.autoLoadEnabled() {
+		cert, err := loadCertificateByFingerprint(fp)
+		if err != nil || cert == nil {
+			return err
+		}
+		return s.addCertificate(cert, true)
+	}
+	// Auto-load: drop held certs so the next List/Sign reloads the store
+	// with the updated blacklist applied.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.keys != nil {
+		return s.close()
+	}
+	return nil
 }
 
 func (s *CAPIAgent) clearLoadedKeys() error {

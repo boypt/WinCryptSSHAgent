@@ -14,8 +14,10 @@ import (
 )
 
 const (
-	savedKeyFilesValue = "SavedKeyFiles"
-	savedCAPIKeysValue = "SavedCAPIKeyFingerprints"
+	savedKeyFilesValue   = "SavedKeyFiles"
+	savedCAPIKeysValue   = "SavedCAPIKeyFingerprints"
+	blockedCAPIKeysValue = "BlockedCAPIKeyFingerprints"
+	blockedKeysValue     = "BlockedKeyFingerprints"
 )
 
 var (
@@ -132,6 +134,10 @@ func PersistKeyFile(path string) (bool, error) {
 	return addSavedSource(savedKeyFilesValue, filepath.Clean(absolutePath))
 }
 
+func certificateFingerprintBytes(cert *capi.Certificate) [sha256.Size]byte {
+	return sha256.Sum256(cert.Raw)
+}
+
 func certificateFingerprint(cert *capi.Certificate) string {
 	fingerprint := sha256.Sum256(cert.Raw)
 	return strings.ToUpper(hex.EncodeToString(fingerprint[:]))
@@ -213,6 +219,81 @@ func (s *CAPIAgent) RestoreSavedCertificates(generation uint64) {
 			log.Printf("capi: restore selected certificate failed: %v", err)
 		}
 	}
+}
+
+// PubkeyFingerprint identifies an SSH public key by the SHA-256 of its wire
+// encoding. It is the identity used by the pubkey-level blacklist.
+func PubkeyFingerprint(blob []byte) [sha256.Size]byte {
+	return sha256.Sum256(blob)
+}
+
+var (
+	blockedMu          sync.Mutex
+	blockedCertCache   map[[sha256.Size]byte]struct{}
+	blockedPubkeyCache map[[sha256.Size]byte]struct{}
+)
+
+func blockedSet(cache *map[[sha256.Size]byte]struct{}, valueName string) map[[sha256.Size]byte]struct{} {
+	blockedMu.Lock()
+	defer blockedMu.Unlock()
+	if *cache == nil {
+		*cache = make(map[[sha256.Size]byte]struct{})
+		for _, fp := range decodeCertificateFingerprints(readSavedSources(valueName)) {
+			(*cache)[fp] = struct{}{}
+		}
+	}
+	out := make(map[[sha256.Size]byte]struct{}, len(*cache))
+	for fp := range *cache {
+		out[fp] = struct{}{}
+	}
+	return out
+}
+
+func blockedContains(cache *map[[sha256.Size]byte]struct{}, valueName string, fp [sha256.Size]byte) bool {
+	_, ok := blockedSet(cache, valueName)[fp]
+	return ok
+}
+
+func setBlocked(cache *map[[sha256.Size]byte]struct{}, valueName string, fp [sha256.Size]byte, blocked bool) error {
+	encoded := strings.ToUpper(hex.EncodeToString(fp[:]))
+	var err error
+	if blocked {
+		_, err = addSavedSource(valueName, encoded)
+	} else {
+		err = removeSavedSource(valueName, encoded)
+	}
+	blockedMu.Lock()
+	*cache = nil
+	blockedMu.Unlock()
+	return err
+}
+
+// SetBlockedCertificate adds or removes a certificate fingerprint (SHA-256 of
+// the DER encoding) from the certificate blacklist.
+func SetBlockedCertificate(fp [sha256.Size]byte, blocked bool) error {
+	return setBlocked(&blockedCertCache, blockedCAPIKeysValue, fp, blocked)
+}
+
+// SetBlockedPubkey adds or removes a public-key fingerprint from the
+// pubkey-level blacklist, which applies to keys from every source.
+func SetBlockedPubkey(fp [sha256.Size]byte, blocked bool) error {
+	return setBlocked(&blockedPubkeyCache, blockedKeysValue, fp, blocked)
+}
+
+func certificateBlocked(fp [sha256.Size]byte) bool {
+	return blockedContains(&blockedCertCache, blockedCAPIKeysValue, fp)
+}
+
+func pubkeyBlocked(fp [sha256.Size]byte) bool {
+	return blockedContains(&blockedPubkeyCache, blockedKeysValue, fp)
+}
+
+func blockedCertificateSet() map[[sha256.Size]byte]struct{} {
+	return blockedSet(&blockedCertCache, blockedCAPIKeysValue)
+}
+
+func blockedPubkeySet() map[[sha256.Size]byte]struct{} {
+	return blockedSet(&blockedPubkeyCache, blockedKeysValue)
 }
 
 func savedKeyGenerationChanged(generation uint64) bool {
