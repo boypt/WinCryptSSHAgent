@@ -280,6 +280,7 @@ func main() {
 		}
 		menu.menu.Item("Agent Status", app.MENU_AGENT_STATUS)
 		menu.menu.Item("Settings", app.MENU_SETTINGS)
+		menu.menu.Sep()
 		menu.menu.Item("Exit", app.MENU_QUIT)
 	}
 
