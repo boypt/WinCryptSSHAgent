@@ -140,7 +140,7 @@ Touch reminders are disabled by default. Enable them with `-touch-notify` or `WC
 
 ### Key Auto-Load & Import
 
-At startup the agent auto-imports `~/.ssh/id_*` (excluding `*.pub` / `*.cert`) plus extra paths from `WCSA_KEYS` (separated by `;`). **Manage Keys…** lists every key the agent can offer and can import a private key with **Add Key**.
+At startup the agent auto-imports `~/.ssh/id_*` (excluding `*.pub` / `*.cert`) plus extra paths from `WCSA_KEYS` (separated by `;`). **Manage Keys…** lists every key the agent can offer and can import a private key with **Add Key**. For where each key comes from (certificate store, memory, upstream agent, Hyper-V host) and how they combine, see [Key sources](doc/keys.md).
 
 - Encrypted keys are tried with `WCSA_KEY_PASSPHRASE`, then the `WCSA_ASKPASS` helper (auto-load only), then a system password dialog; an entered passphrase is reused in memory for the remaining keys in the run.
 - Failures never block: decrypt failure shows a warning dialog, cancelled prompts and unreadable files are skipped with a toast.

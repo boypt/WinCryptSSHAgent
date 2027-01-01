@@ -1,22 +1,59 @@
-# Using VS Code Git SSH
-This will help get Git configured to work with the WinCryptSSHAgent provider to enable SSH-based authentication within Visual Studio Code.
+# Using VS Code Git over SSH
+
+VS Code on Windows uses the Windows OpenSSH client
+(`C:\Windows\System32\OpenSSH\ssh.exe`) and the SSH agent named pipe — no
+Cygwin socket setup is needed. This page covers VS Code's built-in Git
+extension (clone / fetch / push) and its terminal.
 
 ## Prerequisites
-* Configured YubiKey, SSH keys, etc.
-    * Follow the tutorial in [WSL](wsl_tutorial.md) to get setup
-* GitHub Account
+
+* WinCryptSSHAgent running, with the key you want to use listed in
+  **Manage Keys…** (see [Key sources](keys.md)). For a YubiKey PIV key,
+  follow [Yubikey on WSL](wsl_tutorial.md) up to the certificate store
+  step; the WSL-specific steps are not needed here.
+* Git for Windows (VS Code's Git extension uses its `git.exe`).
+* Windows OpenSSH Client — preinstalled on Windows 10 1803+ / 11.
+* A GitHub account.
 
 ## Steps
-1. Insert YubiKey into computer
-2. Open Git `bash` by navigating to Start > Git > Git Bash OR typing Git Bash and letting the OS find it for you
-3. Open **Agent Status**, choose **Setup** beside **Cygwin Agent**, and press OK to copy the Cygwin settings
-4. Paste the results of the previous command into the Git `bash` window, press Enter.
-5. Type `ssh-add -L` and locate the key associated with your YubiKey (If following the [WSL](wsl_tutorial.md) directions, it will begin with `ecdsa-sha2-nistp384` and end with `SSH Key`)
-6. Highlight the key and copy it to your clipboard.
-7. Follow the steps provided by GitHub [here](https://docs.github.com/en/github/authenticating-to-github/connecting-to-github-with-ssh/adding-a-new-ssh-key-to-your-github-account) to add the key to your account.
-8. Test the configuration by entering `ssh -T git@github.com` into the Terminal within VS Code. Your YubiKey should start blinking. A satisfactory result looks like: ```PS C:\code> ssh -T git@github.com
-Hi username! You've successfully authenticated, but GitHub does not provide shell access.```
-9. Your setup should be complete and you can `git clone` using SSH.
+
+1. Tray menu → **Agent Status** → **Setup** beside **WinCrypt Pipe**,
+   confirm to save `SSH_AUTH_SOCK=\\.\pipe\wincrypt-ssh-agent` for your
+   Windows user (or the compatibility pipe if that is the active endpoint).
+2. Point Git at the Windows OpenSSH client (once, in PowerShell or Git
+   Bash):
+
+   ```powershell
+   git config --global core.sshCommand "C:/Windows/System32/OpenSSH/ssh.exe"
+   ```
+
+   VS Code's Git extension runs Git for Windows' `git.exe`, whose bundled
+   SSH cannot use the named-pipe agent; this setting routes all Git SSH
+   operations through Windows OpenSSH instead.
+3. Restart VS Code and its terminals so they pick up the new
+   `SSH_AUTH_SOCK`.
+4. Verify in PowerShell: `ssh-add -L` lists your key (for a certificate
+   key, the comment is the certificate common name).
+5. Copy the public-key line with **Manage Keys… → Copy Pubkeys**, then
+   follow GitHub's instructions to
+   [add it to your account](https://docs.github.com/en/github/authenticating-to-github/connecting-to-github-with-ssh/adding-a-new-ssh-key-to-your-github-account).
+6. Test: `ssh -T git@github.com` — your key may blink / ask for a PIN.
+   A satisfactory result:
+
+   ```
+   Hi username! You've successfully authenticated, but GitHub does not provide shell access.
+   ```
+
+   Then clone/fetch with SSH from VS Code's Git extension or the terminal.
 
 ## Troubleshooting
-* Depending on how many keys you have, you may run into issues with invalid authentication. Leverage SSH `config` files as [discussed here](https://serverfault.com/questions/906871/force-the-use-of-a-gpg-key-as-an-ssh-key-for-a-given-server) to tie a specific file to `github.com` as a host.
+
+* `ssh-add -L` is empty: check `$env:SSH_AUTH_SOCK` in PowerShell and
+  restart VS Code after **WinCrypt Pipe → Setup**.
+* Terminal `ssh` works but VS Code Git fails: check
+  `git config --global core.sshCommand` prints
+  `C:/Windows/System32/OpenSSH/ssh.exe`.
+* Wrong key/account is offered: uncheck unwanted keys in
+  **Manage Keys…**, or pin the host in `~/.ssh/config` with
+  `IdentitiesOnly yes` and the matching identity file (only applies to
+  file-loaded keys, not certificate-store or upstream keys).
