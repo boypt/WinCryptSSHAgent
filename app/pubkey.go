@@ -14,9 +14,10 @@ import (
 )
 
 const (
+	keysAddButtonID          = 9000
 	keysCopyButtonID         = 9001
 	keysClearBlockedButtonID = 9002
-	keysClearLoadedButtonID  = 9003
+	keysRemoveAllButtonID    = 9003
 )
 
 type PubKeyView struct {
@@ -35,7 +36,6 @@ func (*PubKeyView) AppId() AppId {
 
 func (s *PubKeyView) Menu(register func(id AppId, name string, handler func())) {
 	register(s.AppId(), "Manage Keys…", s.onManageKeys)
-	register(APP_IMPORT, "Import Key…", s.onImport)
 }
 
 // onManageKeys opens the key-management dialog on its own goroutine/thread so
@@ -192,6 +192,22 @@ func (s *PubKeyView) showKeysWindow() {
 
 	onSetup := func(id int) ([]utils.AgentStatusRow, string) {
 		switch id {
+		case keysAddButtonID:
+			generation := sshagent.SavedKeyGeneration()
+			path, ok := utils.OpenFileDialog("Import Private Key")
+			if !ok || path == "" {
+				return toRows(current), ""
+			}
+			if err := sshagent.ImportKeyFile(s.ag, path, "Import", generation); err != nil {
+				utils.MessageBoxForeground("Import Key", err.Error(), utils.MB_ICONWARNING)
+				rows, _ := refresh()
+				return rows, ""
+			}
+			rows, msg := refresh()
+			if msg == "" {
+				msg = "Key added."
+			}
+			return rows, msg
 		case keysCopyButtonID:
 			var lines []string
 			for _, k := range current {
@@ -234,9 +250,9 @@ func (s *PubKeyView) showKeysWindow() {
 				msg = "All blocked keys cleared."
 			}
 			return rows, msg
-		case keysClearLoadedButtonID:
+		case keysRemoveAllButtonID:
 			if utils.MessageBoxForeground(
-				"Clear App Memory",
+				"Remove All Keys",
 				"Remove all keys currently held in WinCryptSSHAgent memory and forget saved file/certificate selections?\nThis does not affect upstream keys or blocked-key settings.",
 				utils.MB_YESNO|utils.MB_ICONWARNING,
 			) != utils.IDYES {
@@ -252,7 +268,7 @@ func (s *PubKeyView) showKeysWindow() {
 			}
 			rows, msg := refresh()
 			if msg == "" {
-				msg = "Loaded keys and saved selections cleared. Blocked-key settings were kept."
+				msg = "All app-memory keys and saved selections removed. Upstream and blocked keys were kept."
 			}
 			return rows, msg
 		}
@@ -260,9 +276,10 @@ func (s *PubKeyView) showKeysWindow() {
 	}
 
 	buttons := []utils.RowWindowButton{
-		{ID: keysCopyButtonID, Label: "Copy Public Keys", Width: 150},
+		{ID: keysAddButtonID, Label: "Add Key", Width: 90},
+		{ID: keysRemoveAllButtonID, Label: "Remove All", Width: 110},
 		{ID: keysClearBlockedButtonID, Label: "Clear Blocked", Width: 120},
-		{ID: keysClearLoadedButtonID, Label: "Clear App Memory…", Width: 155},
+		{ID: keysCopyButtonID, Label: "Copy Pubkeys", Width: 130},
 	}
 
 	err = utils.ShowRowListWindow(utils.RowListWindow{
@@ -286,19 +303,4 @@ func (s *PubKeyView) showKeysWindow() {
 		}
 		utils.MessageBoxForeground("Manage Keys", text, utils.MB_OK|utils.MB_ICONINFORMATION)
 	}
-}
-
-func (s *PubKeyView) onImport() {
-	// Async so the file dialog and passphrase helpers never block the
-	// tray event loop; AddKeyFile serializes concurrent imports itself.
-	go func() {
-		generation := sshagent.SavedKeyGeneration()
-		path, ok := utils.OpenFileDialog("Import Private Key")
-		if !ok || path == "" {
-			return // cancelled
-		}
-		if err := sshagent.ImportKeyFile(s.ag, path, "Import", generation); err != nil {
-			utils.MessageBoxForeground("Import Key", err.Error(), utils.MB_ICONWARNING)
-		}
-	}()
 }

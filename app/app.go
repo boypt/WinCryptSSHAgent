@@ -19,7 +19,6 @@ const (
 	APP_PUBKEY
 	APP_WSL2
 	MENU_QUIT
-	APP_IMPORT
 	MENU_AGENT_STATUS
 )
 
@@ -41,7 +40,6 @@ var appIdToName = map[AppId]string{
 	APP_HYPERV:    "Hyper-V",
 	APP_PUBKEY:    "PubKey",
 	APP_WSL2:      "WSL2",
-	APP_IMPORT:    "Import",
 }
 
 var appIdToFullName = map[AppId]string{
@@ -54,7 +52,6 @@ var appIdToFullName = map[AppId]string{
 	APP_HYPERV:    "Hyper-V / WSL2",
 	APP_PUBKEY:    "Public Keys",
 	APP_WSL2:      "Windows Subsystem for Linux (WSL2)",
-	APP_IMPORT:    "Key Import",
 }
 
 func (id AppId) String() string {

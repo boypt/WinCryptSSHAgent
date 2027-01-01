@@ -140,15 +140,15 @@ Touch reminders are disabled by default. Enable them with `-touch-notify` or `WC
 
 ### Key Auto-Load & Import
 
-At startup the agent auto-imports `~/.ssh/id_*` (excluding `*.pub` / `*.cert`) plus extra paths from `WCSA_KEYS` (separated by `;`). The tray menu can import a local private key with **Import Key…**, and **Manage Keys…** lists every key the agent can offer.
+At startup the agent auto-imports `~/.ssh/id_*` (excluding `*.pub` / `*.cert`) plus extra paths from `WCSA_KEYS` (separated by `;`). **Manage Keys…** lists every key the agent can offer and can import a private key with **Add Key**.
 
 - Encrypted keys are tried with `WCSA_KEY_PASSPHRASE`, then the `WCSA_ASKPASS` helper (auto-load only), then a system password dialog; an entered passphrase is reused in memory for the remaining keys in the run.
 - Failures never block: decrypt failure shows a warning dialog, cancelled prompts and unreadable files are skipped with a toast.
 - `WCSA_KEYS`, `WCSA_KEY_PASSPHRASE` and `WCSA_ASKPASS` are honored only during startup auto-load and cleared from the process environment afterwards, so child processes never inherit them and manual imports always use the built-in dialog.
 - Manually imported file keys and selected Windows certificates are remembered for later starts. The registry stores file paths and SHA-256 certificate fingerprints, never private-key material.
-- **Manage Keys…** shows all Windows certificates (including blocked and EKU-ineligible ones), in-memory keys, and upstream keys. Unchecking a key blocks it immediately and across restarts: blocked certificates are not loaded, and blocked keys from any source are neither listed nor used for signing. With `-disable-capi-autoload`, checking a certificate instead remembers it in the restore selection. **Copy Public Keys** copies the checked keys' public lines, and **Clear Blocked** removes all blacklists.
+- **Manage Keys…** shows all Windows certificates (including blocked and EKU-ineligible ones), in-memory keys, and upstream keys. Unchecking a key blocks it immediately and across restarts: blocked certificates are not loaded, and blocked keys from any source are neither listed nor used for signing. With `-disable-capi-autoload`, checking a certificate instead remembers it in the restore selection. The bottom buttons add a private key (**Add Key**), remove all app-memory keys and saved selections (**Remove All**), clear blacklists (**Clear Blocked**), and copy checked public-key lines (**Copy Pubkeys**).
 - `-disable-capi-autoload` or `WCSA_DISABLE_CAPI_AUTOLOAD=1` skips broad Windows Certificate Store discovery while still restoring certificates enabled in **Manage Keys…**. Automatic `~/.ssh` and `WCSA_KEYS` loading is unchanged.
-- In **Manage Keys…**, **Clear App Memory…** removes keys currently held in WinCryptSSHAgent memory and forgets saved file paths and certificate fingerprints. It does not affect upstream keys, delete key files or certificates, or clear the key block list. The Windows certificate-store scan resumes on the next start unless `-disable-capi-autoload` is enabled; normal `~/.ssh` and `WCSA_KEYS` loading is unchanged.
+- In **Manage Keys…**, **Remove All** removes keys currently held in WinCryptSSHAgent memory and forgets saved file paths and certificate fingerprints. It does not affect upstream keys, delete key files or certificates, or clear the key block list. The Windows certificate-store scan resumes on the next start unless `-disable-capi-autoload` is enabled; normal `~/.ssh` and `WCSA_KEYS` loading is unchanged.
 - PuTTY `.ppk` files are not supported — convert them with PuTTYgen to OpenSSH format first.
 
 ### Debug log

@@ -71,7 +71,7 @@ Execute following commands, provide new PIN and PUK when prompted:
     ```
 1. Run your WSL console and execute command from previous step.
 1. `ssh` into your target machine, authenticate with credentials used until now.
-1. Right-click the tray icon, select **Manage Keys…**, then click **Copy Public Keys**.
+1. Right-click the tray icon, select **Manage Keys…**, then click **Copy Pubkeys**.
 
     All checked keys in SSH format will be copied. You need to locate one named **SSH key**.
 

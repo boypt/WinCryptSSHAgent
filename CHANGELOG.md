@@ -4,8 +4,9 @@
 
 ### Compatibility
 
-- Tray **Show Public Keys** and **Add Windows Certificate Key…** are replaced by a single **Manage Keys…** dialog listing Windows certificates, in-memory keys, and upstream keys with source, state, and SHA-256 fingerprint. The rightmost checkbox takes effect immediately: unchecking blocks the key across restarts (certificates are not loaded; keys from any source are not listed or used for signing), and with `-disable-capi-autoload` checking a certificate saves it to the restore selection. **Copy Public Keys** remains available inside the dialog, and **Clear Blocked** removes all blacklists; the separate certificate picker is gone because the dialog lists the whole store. Hover a row for its full fingerprint and public key line.
-- **Clear App Memory…** is available inside **Manage Keys…** to clear keys held in the app's memory and saved selections; it leaves upstream keys and blocked-key settings in place.
+- Tray **Show Public Keys** and **Add Windows Certificate Key…** are replaced by a single **Manage Keys…** dialog listing Windows certificates, in-memory keys, and upstream keys with source, state, and SHA-256 fingerprint. The rightmost checkbox takes effect immediately: unchecking blocks the key across restarts (certificates are not loaded; keys from any source are not listed or used for signing), and with `-disable-capi-autoload` checking a certificate saves it to the restore selection. **Copy Pubkeys** copies enabled public keys, and **Clear Blocked** removes all blacklists; the separate certificate picker is gone because the dialog lists the whole store. Hover a row for its full fingerprint and key type.
+- Tray **Import Key…** is moved into **Manage Keys…** as **Add Key**. Its bottom buttons are ordered **Add Key / Remove All / Clear Blocked / Copy Pubkeys**.
+- **Remove All** removes keys held in the app's memory and saved selections; it leaves upstream keys and blocked-key settings in place.
 
 ## v1.3.1
 
