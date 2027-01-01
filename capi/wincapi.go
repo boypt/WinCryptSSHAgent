@@ -43,7 +43,6 @@ var (
 	procCertGetCertificateContextProperty = modcrypt32.NewProc("CertGetCertificateContextProperty")
 	procCryptAcquireCertificatePrivateKey = modcrypt32.NewProc("CryptAcquireCertificatePrivateKey")
 	procNCryptSetProperty                 = modncrypt.NewProc("NCryptSetProperty")
-	procCryptUIDlgSelectCertificate       = syscall.NewLazyDLL("cryptui.dll").NewProc("CryptUIDlgSelectCertificateFromStore")
 )
 
 var disablePINCache = true
@@ -230,102 +229,6 @@ func certificateFromContext(context *syscall.CertContext) (*Certificate, error) 
 		certContext: duplicate,
 		Certificate: parsed,
 	}, nil
-}
-
-// SelectUserCertificate opens the current user's Personal certificate picker.
-// The returned certificate context is owned by the caller and has a private key.
-func SelectUserCertificate() (*Certificate, error) {
-	const (
-		certStoreProvSystemA       = 9
-		certSystemStoreCurrentUser = 0x00010000
-		certStoreReadonlyFlag      = 0x00008000
-	)
-	storeName, err := syscall.BytePtrFromString("My")
-	if err != nil {
-		return nil, err
-	}
-	store, err := syscall.CertOpenStore(
-		certStoreProvSystemA,
-		0,
-		0,
-		certSystemStoreCurrentUser|certStoreReadonlyFlag,
-		uintptr(unsafe.Pointer(storeName)),
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer syscall.CertCloseStore(store, 0)
-
-	title, err := syscall.UTF16PtrFromString("Add Windows Certificate Key")
-	if err != nil {
-		return nil, err
-	}
-	description, err := syscall.UTF16PtrFromString(
-		"Select a certificate with a private key from Current User\\Personal.",
-	)
-	if err != nil {
-		return nil, err
-	}
-	selected, _, callErr := procCryptUIDlgSelectCertificate.Call(
-		uintptr(store),
-		0,
-		uintptr(unsafe.Pointer(title)),
-		uintptr(unsafe.Pointer(description)),
-		0,
-		0,
-		0,
-	)
-	if selected == 0 {
-		if callErr != syscall.Errno(0) {
-			return nil, callErr
-		}
-		return nil, nil
-	}
-	defer procCertFreeCertificateContext.Call(selected)
-
-	const certSHA256HashPropID = 107
-	var hashSize uint32
-	result, _, hashErr := procCertGetCertificateContextProperty.Call(
-		selected,
-		certSHA256HashPropID,
-		0,
-		uintptr(unsafe.Pointer(&hashSize)),
-	)
-	if result == 0 {
-		if hashErr != syscall.Errno(0) {
-			return nil, hashErr
-		}
-		return nil, fmt.Errorf("could not read selected certificate fingerprint")
-	}
-	if hashSize != sha256.Size {
-		return nil, fmt.Errorf("unexpected selected certificate fingerprint length: %d", hashSize)
-	}
-	hash := make([]byte, hashSize)
-	result, _, hashErr = procCertGetCertificateContextProperty.Call(
-		selected,
-		certSHA256HashPropID,
-		uintptr(unsafe.Pointer(&hash[0])),
-		uintptr(unsafe.Pointer(&hashSize)),
-	)
-	if result == 0 {
-		if hashErr != syscall.Errno(0) {
-			return nil, hashErr
-		}
-		return nil, fmt.Errorf("could not read selected certificate fingerprint")
-	}
-	var fingerprint [sha256.Size]byte
-	copy(fingerprint[:], hash)
-	certs, err := LoadUserCertsBySHA256([][sha256.Size]byte{fingerprint})
-	if err != nil {
-		return nil, err
-	}
-	if len(certs) == 0 {
-		return nil, fmt.Errorf("selected certificate has no associated private key")
-	}
-	for _, duplicate := range certs[1:] {
-		_ = duplicate.Free()
-	}
-	return certs[0], nil
 }
 
 func LoadUserCerts() ([]*Certificate, error) {

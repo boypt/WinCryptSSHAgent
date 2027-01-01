@@ -111,17 +111,6 @@ func (a *WrappedAgent) AddWithSource(key agent.AddedKey, source string) error {
 	return a.agents[0].Add(key)
 }
 
-func (a *WrappedAgent) ImportCertificate() error {
-	for _, backend := range a.agents {
-		if capiAgent, ok := backend.(*CAPIAgent); ok {
-			return capiAgent.ImportCertificate()
-		}
-	}
-	return fmt.Errorf("Windows certificate-store keys are disabled")
-}
-
-// ClearSavedKeys clears local in-memory keys and the references restored at
-// startup. It intentionally leaves an external upstream agent untouched.
 func (a *WrappedAgent) SetCertificateBlocked(fp [sha256.Size]byte, blocked bool) error {
 	for _, backend := range a.agents {
 		if capiAgent, ok := backend.(*CAPIAgent); ok {
@@ -131,6 +120,8 @@ func (a *WrappedAgent) SetCertificateBlocked(fp [sha256.Size]byte, blocked bool)
 	return fmt.Errorf("Windows certificate-store keys are disabled")
 }
 
+// ClearSavedKeys clears local in-memory keys and the references restored at
+// startup. It intentionally leaves an external upstream agent untouched.
 func (a *WrappedAgent) ClearSavedKeys() error {
 	savedKeyOperationMu.Lock()
 	defer savedKeyOperationMu.Unlock()

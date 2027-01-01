@@ -13,10 +13,7 @@ import (
 	"golang.org/x/crypto/ssh/agent"
 )
 
-const (
-	keysCopyButtonID = 9001
-	keysAddButtonID  = 9002
-)
+const keysCopyButtonID = 9001
 
 type PubKeyView struct {
 	ag         agent.Agent
@@ -187,32 +184,12 @@ func (s *PubKeyView) showKeysWindow() {
 				return toRows(current), "Clipboard error: " + err.Error()
 			}
 			return toRows(current), fmt.Sprintf("Copied %d public key(s).", len(lines))
-		case keysAddButtonID:
-			importer, ok := s.ag.(interface{ ImportCertificate() error })
-			if !ok {
-				return toRows(current), "Windows certificate-store keys are disabled."
-			}
-			if err := importer.ImportCertificate(); err != nil {
-				rows, _ := refresh()
-				return rows, err.Error()
-			}
-			rows, msg := refresh()
-			if msg == "" {
-				msg = "Key list refreshed."
-			}
-			return rows, msg
 		}
 		return toRows(current), ""
 	}
 
 	buttons := []utils.RowWindowButton{
 		{ID: keysCopyButtonID, Label: "Copy Public Keys", Width: 150},
-	}
-	for _, k := range current {
-		if k.Source == "Windows Cert" {
-			buttons = append(buttons, utils.RowWindowButton{ID: keysAddButtonID, Label: "Add Windows Certificate…", Width: 190})
-			break
-		}
 	}
 
 	err = utils.ShowRowListWindow(utils.RowListWindow{

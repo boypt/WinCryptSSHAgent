@@ -128,15 +128,6 @@ func (a *BlacklistAgent) Extension(extensionType string, contents []byte) ([]byt
 	return nil, agent.ErrExtensionUnsupported
 }
 
-// ImportCertificate delegates to the inner agent when supported (certificate
-// store backend present).
-func (a *BlacklistAgent) ImportCertificate() error {
-	if importer, ok := a.inner.(interface{ ImportCertificate() error }); ok {
-		return importer.ImportCertificate()
-	}
-	return fmt.Errorf("Windows certificate-store keys are disabled")
-}
-
 // SetCertificateBlocked delegates to the inner agent when it has a
 // certificate-store backend.
 func (a *BlacklistAgent) SetCertificateBlocked(fp [32]byte, blocked bool) error {

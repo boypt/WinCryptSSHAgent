@@ -228,23 +228,6 @@ func (s *CAPIAgent) addCertificate(cert *capi.Certificate, persist bool) error {
 	return nil
 }
 
-// ImportCertificate opens the Windows Current User\\Personal picker and adds
-// only the certificate the user selects.
-func (s *CAPIAgent) ImportCertificate() error {
-	generation := SavedKeyGeneration()
-	cert, err := capi.SelectUserCertificate()
-	if err != nil || cert == nil {
-		return err
-	}
-	savedKeyOperationMu.Lock()
-	defer savedKeyOperationMu.Unlock()
-	if generation != savedKeyGeneration {
-		_ = cert.Free()
-		return fmt.Errorf("certificate import cancelled because saved keys were cleared")
-	}
-	return s.addCertificate(cert, true)
-}
-
 // CertCatalogEntry describes one certificate in the user store for key
 // management display. Pubkey is independent of the freed cert context.
 type CertCatalogEntry struct {
