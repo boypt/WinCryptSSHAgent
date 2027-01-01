@@ -147,8 +147,15 @@ func (s *PubKeyView) showKeysWindow() {
 			}
 			helpLines = append(helpLines, k.Fingerprint)
 			help := strings.Join(helpLines, "\n")
+			name := k.Comment
+			if k.Type != "" {
+				if name != "" {
+					name += " "
+				}
+				name += "(" + k.Type + ")"
+			}
 			rows = append(rows, utils.AgentStatusRow{
-				Name:       k.Comment,
+				Name:       name,
 				Detail:     managedKeyFingerprintDisplay(k.Fingerprint),
 				Status:     k.Source + " · " + managedKeyState(k),
 				HelpText:   help,
