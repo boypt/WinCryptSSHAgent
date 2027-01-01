@@ -16,6 +16,7 @@ import (
 const (
 	keysCopyButtonID         = 9001
 	keysClearBlockedButtonID = 9002
+	keysClearLoadedButtonID  = 9003
 )
 
 type PubKeyView struct {
@@ -35,27 +36,6 @@ func (*PubKeyView) AppId() AppId {
 func (s *PubKeyView) Menu(register func(id AppId, name string, handler func())) {
 	register(s.AppId(), "Manage Keys…", s.onManageKeys)
 	register(APP_IMPORT, "Import Key…", s.onImport)
-	register(APP_CLEAR_KEYS, "Clear Loaded Keys and Saved Selections…", s.onClearKeys)
-}
-
-func (s *PubKeyView) onClearKeys() {
-	clearer, ok := s.ag.(interface{ ClearSavedKeys() error })
-	if !ok {
-		utils.MessageBox("Clear SSH Keys", "This agent does not support clearing saved key selections.", utils.MB_ICONWARNING)
-		return
-	}
-	if utils.MessageBox(
-		"Clear SSH Keys",
-		"Remove all loaded keys and forget saved key selections?",
-		utils.MB_YESNO|utils.MB_ICONWARNING,
-	) != utils.IDYES {
-		return
-	}
-	go func() {
-		if err := clearer.ClearSavedKeys(); err != nil {
-			utils.MessageBoxForeground("Clear SSH Keys", err.Error(), utils.MB_ICONWARNING)
-		}
-	}()
 }
 
 // onManageKeys opens the key-management dialog on its own goroutine/thread so
@@ -254,6 +234,27 @@ func (s *PubKeyView) showKeysWindow() {
 				msg = "All blocked keys cleared."
 			}
 			return rows, msg
+		case keysClearLoadedButtonID:
+			if utils.MessageBoxForeground(
+				"Clear App Memory",
+				"Remove all keys currently held in WinCryptSSHAgent memory and forget saved file/certificate selections?\nThis does not affect upstream keys or blocked-key settings.",
+				utils.MB_YESNO|utils.MB_ICONWARNING,
+			) != utils.IDYES {
+				return toRows(current), ""
+			}
+			clearer, ok := s.ag.(interface{ ClearSavedKeys() error })
+			if !ok {
+				return toRows(current), "This agent does not support clearing saved key selections."
+			}
+			if err := clearer.ClearSavedKeys(); err != nil {
+				rows, _ := refresh()
+				return rows, err.Error()
+			}
+			rows, msg := refresh()
+			if msg == "" {
+				msg = "Loaded keys and saved selections cleared. Blocked-key settings were kept."
+			}
+			return rows, msg
 		}
 		return toRows(current), ""
 	}
@@ -261,6 +262,7 @@ func (s *PubKeyView) showKeysWindow() {
 	buttons := []utils.RowWindowButton{
 		{ID: keysCopyButtonID, Label: "Copy Public Keys", Width: 150},
 		{ID: keysClearBlockedButtonID, Label: "Clear Blocked", Width: 120},
+		{ID: keysClearLoadedButtonID, Label: "Clear App Memory…", Width: 155},
 	}
 
 	err = utils.ShowRowListWindow(utils.RowListWindow{

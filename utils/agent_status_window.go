@@ -699,8 +699,8 @@ func ShowRowListWindow(cfg RowListWindow) error {
 	}
 	repositionRowControls := func() {
 		tops := computeTops(rows, scrollOffset)
-		place := func(hwnd uintptr, idx int) {
-			if idx < scrollOffset || idx >= len(rows) || tops[idx] > maxRowTop() {
+		place := func(hwnd uintptr, idx int, active bool) {
+			if !active || idx < scrollOffset || idx >= len(rows) || tops[idx] > maxRowTop() {
 				procStatusShowWindow.Call(hwnd, swHide)
 				return
 			}
@@ -708,10 +708,12 @@ func ShowRowListWindow(cfg RowListWindow) error {
 			procStatusShowWindow.Call(hwnd, swShow)
 		}
 		for idx, control := range setupButtons {
-			place(control, idx)
+			active := idx < len(rows) && rows[idx].SetupID != 0
+			place(control, idx, active)
 		}
 		for idx, control := range checkBoxes {
-			place(control, idx)
+			active := idx < len(rows) && rows[idx].CheckBox
+			place(control, idx, active)
 		}
 	}
 	replaceTooltips := func() {
@@ -730,10 +732,18 @@ func ShowRowListWindow(cfg RowListWindow) error {
 						return fmt.Errorf("create %s checkbox: %w", row.Name, err)
 					}
 				}
+				controlID := uintptr(200 + i)
+				checkControlIDs[controlID] = row.SetupID
+				checkControlRows[controlID] = i
+				checkState := uintptr(0)
+				if row.Checked {
+					checkState = bstChecked
+				}
+				procSendMessage.Call(checkBoxes[i], bmSetCheck, checkState, 0)
 			} else if row.SetupID != 0 {
+				controlID := uintptr(100 + i)
+				setupControlIDs[controlID] = row.SetupID
 				if _, ok := setupButtons[i]; !ok {
-					controlID := uintptr(100 + i)
-					setupControlIDs[controlID] = row.SetupID
 					if err := createButton("Setup", 550, tops[i]+6, 82, 28, controlID, i); err != nil {
 						return fmt.Errorf("create %s setup button: %w", row.Name, err)
 					}
@@ -844,6 +854,7 @@ func ShowRowListWindow(cfg RowListWindow) error {
 				footerText = err.Error()
 			}
 			afterRefresh()
+			replaceTooltips()
 			repositionRowControls()
 			procStatusInvalidateRect.Call(hwnd, 0, 1)
 			procStatusUpdateWindow.Call(hwnd)
@@ -861,6 +872,7 @@ func ShowRowListWindow(cfg RowListWindow) error {
 					footerText = err.Error()
 				}
 				afterRefresh()
+				replaceTooltips()
 				repositionRowControls()
 				procStatusInvalidateRect.Call(hwnd, 0, 1)
 				procStatusUpdateWindow.Call(hwnd)
