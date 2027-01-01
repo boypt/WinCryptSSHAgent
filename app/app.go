@@ -20,6 +20,7 @@ const (
 	APP_WSL2
 	MENU_QUIT
 	MENU_AGENT_STATUS
+	MENU_SETTINGS
 )
 
 type Application interface {

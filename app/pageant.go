@@ -4,7 +4,6 @@ import (
 	"context"
 	"github.com/buptczq/WinCryptSSHAgent/utils"
 	"io"
-	"os"
 	"sync"
 )
 
@@ -14,10 +13,7 @@ type Pageant struct {
 
 func (s *Pageant) Run(ctx context.Context, handler func(conn io.ReadWriteCloser)) error {
 	s.status.SetUnavailable()
-	debug := false
-	if os.Getenv("WCSA_DEBUG") == "1" {
-		debug = true
-	}
+	debug := utils.DebugLogEnabled
 	win, err := utils.NewPageant(debug)
 	if err != nil {
 		return err

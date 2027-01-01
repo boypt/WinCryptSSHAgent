@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"log"
-	"os"
 	"sync"
 	"time"
 
@@ -464,6 +463,14 @@ func (s *CAPIAgent) signed(comment, source string) {
 	utils.NotifyAuth(title, msg)
 }
 
+// SetTouchNotification updates the touch-reminder toggle at runtime;
+// SignWithSource reads TouchNotification under s.mu.
+func (s *CAPIAgent) SetTouchNotification(enabled bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.TouchNotification = enabled
+}
+
 func (s *CAPIAgent) SignWithFlags(key ssh.PublicKey, data []byte, flags agent.SignatureFlags) (*ssh.Signature, error) {
 	return s.SignWithSource(key, data, flags, "")
 }
@@ -473,7 +480,7 @@ func (s *CAPIAgent) SignWithSource(key ssh.PublicKey, data []byte, flags agent.S
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if os.Getenv("WCSA_CHECKSVR") == "1" {
+	if utils.CheckSmartCardService {
 		if ok, err := utils.CheckSCardSvrStatus(); err == nil && !ok {
 			if utils.MessageBox("Warning:", "Smart Card Service is stopped! Do you want to restart it?", utils.MB_OKCANCEL) == utils.IDOK {
 				utils.StartSCardSvr()

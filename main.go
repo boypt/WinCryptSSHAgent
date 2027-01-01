@@ -62,12 +62,12 @@ var applications = []app.Application{
 var (
 	installHVService        = flag.Bool("i", false, "Install Hyper-V Guest Communication Services")
 	disableCapi             = flag.Bool("disable-capi", false, "Disable Windows Crypto API")
-	disableCapiAutoload     = flag.Bool("disable-capi-autoload", envBool("WCSA_DISABLE_CAPI_AUTOLOAD"), "Skip automatic Windows certificate-store discovery; restore selected certificates")
+	disableCapiAutoload     = flag.Bool("disable-capi-autoload", false, "Skip automatic Windows certificate-store discovery; restore selected certificates")
 	disablePINCache         = flag.Bool("disable-pin-cache", false, "Clear the Smart Card PIN Cache after each operation")
 	confirmRequired         = flag.Bool("confirm", false, "Require user confirmation before signing (or set WCSA_CONFIRM=1)")
 	smartCardLogonOnly      = flag.Bool("smart-card-logon-only", false, "Only advertise Windows certificates with Client Authentication and Smart Card Logon EKUs")
-	touchNotify             = flag.Bool("touch-notify", envBool("WCSA_TOUCH_NOTIFY"), "Show a delayed security-key touch reminder during slow CAPI signing")
-	disableAuthNotification = flag.Bool("disable-auth-notify", envBool("WCSA_DISABLE_AUTH_NOTIFY"), "Suppress successful-signing notifications")
+	touchNotify             = flag.Bool("touch-notify", false, "Show a delayed security-key touch reminder during slow CAPI signing")
+	disableAuthNotification = flag.Bool("disable-auth-notify", false, "Suppress successful-signing notifications")
 )
 
 func envBool(name string) bool {
@@ -120,8 +120,9 @@ func installService() {
 
 }
 
-func initDebugLog() {
-	if envBool("WCSA_DEBUG") {
+func initDebugLog(enabled bool) {
+	utils.DebugLogEnabled = enabled
+	if enabled {
 		home, err := os.UserHomeDir()
 		if err != nil {
 			return
@@ -146,9 +147,11 @@ func initDebugLog() {
 
 func main() {
 	flag.Parse()
-	utils.AuthNotificationDisabled = *disableAuthNotification
+	currentSettings = resolveSettings()
+	utils.AuthNotificationDisabled = currentSettings.DisableAuthNotification
+	utils.CheckSmartCardService = currentSettings.CheckSmartCardService
 	utils.SetProcessSystemDpiAware()
-	initDebugLog()
+	initDebugLog(currentSettings.DebugLog)
 	if *installHVService {
 		installService()
 		return
@@ -174,16 +177,16 @@ func main() {
 		log.Printf("configured upstream pipe: %v", err)
 	}
 
-	// Confirm mode resolution: explicit flag/env wins; otherwise fall back to the
-	// persisted registry state; otherwise default to Auto Confirm.
-	manualConfirm := *confirmRequired || envBool("WCSA_CONFIRM")
-	if manualConfirm {
-		utils.ConfirmRequired = true
-		utils.SaveConfirmToRegistry(true)
-	} else if regVal, ok := utils.LoadConfirmFromRegistry(); ok {
-		utils.ConfirmRequired = regVal
-	} else {
-		utils.ConfirmRequired = false
+	// Confirm mode comes from the unified settings resolution (explicit
+	// flag/env > registry > default). Legacy: an explicit -confirm /
+	// WCSA_CONFIRM=1 still persists Manual Confirm to the registry.
+	utils.ConfirmRequired = currentSettings.ConfirmRequired
+	if currentSettings.ConfirmRequired {
+		if _, ok := settingSources.Flags["ConfirmRequired"]; ok {
+			utils.SaveConfirmToRegistry(true)
+		} else if _, ok := settingSources.Env["ConfirmRequired"]; ok {
+			utils.SaveConfirmToRegistry(true)
+		}
 	}
 	// hyper-v
 	hvClient := false
@@ -207,7 +210,7 @@ func main() {
 	// context
 	ctx, cancel := context.WithCancel(context.Background())
 
-	capi.SetDisablePINCache(*disablePINCache)
+	capi.SetDisablePINCache(currentSettings.DisablePinCache)
 
 	// agent
 	var ag agent.Agent
@@ -215,14 +218,14 @@ func main() {
 	var capiAgent *sshagent.CAPIAgent
 	if hvClient {
 		ag = sshagent.NewHVAgent()
-	} else if *disableCapi {
+	} else if currentSettings.DisableCapi {
 		keyring = sshagent.NewKeyRingAgent()
 		ag = sshagent.NewWrappedAgent(keyring, nil, upstreamAgent)
 	} else {
 		capiAgent = &sshagent.CAPIAgent{
-			SmartCardLogonOnly: *smartCardLogonOnly,
-			DisableAutoLoad:    *disableCapiAutoload,
-			TouchNotification:  *touchNotify,
+			SmartCardLogonOnly: currentSettings.SmartCardLogonOnly,
+			DisableAutoLoad:    currentSettings.DisableCapiAutoload,
+			TouchNotification:  currentSettings.TouchNotify,
 		}
 		defer capiAgent.Close()
 		keyring = sshagent.NewKeyRingAgent()
@@ -267,6 +270,7 @@ func main() {
 	// CreateMenu replaces the notifier's item list, which the library turns
 	// into a fresh native popup on every right-click.
 	status := newAgentStatus(menu)
+	appSettingsCtl := newAppSettings(capiAgent)
 
 	buildMenu := func() {
 		menu.menu = sysTray.CreateMenu()
@@ -275,6 +279,7 @@ func main() {
 			v.Menu(menu.Register)
 		}
 		menu.menu.Item("Agent Status", app.MENU_AGENT_STATUS)
+		menu.menu.Item("Settings", app.MENU_SETTINGS)
 		menu.menu.Item("Exit", app.MENU_QUIT)
 	}
 
@@ -306,11 +311,15 @@ func main() {
 				goto cleanup
 			} else if clicked.ID == app.MENU_AGENT_STATUS {
 				status.show()
+			} else if clicked.ID == app.MENU_SETTINGS {
+				appSettingsCtl.show()
 			} else {
 				menu.Handle(app.AppId(clicked.ID))
 			}
 		case result := <-status.results:
 			status.handleWindowResult(result)
+		case result := <-appSettingsCtl.results:
+			appSettingsCtl.handleWindowResult(result)
 		case <-sysTray.Balloon:
 			continue
 		case <-quit:

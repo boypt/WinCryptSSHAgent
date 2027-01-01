@@ -906,7 +906,6 @@ func ShowAgentStatusWindow(
 	title string,
 	rows []AgentStatusRow,
 	onSetup func(int) []AgentStatusRow,
-	onConfirmChange func(bool) []AgentStatusRow,
 ) error {
 	return ShowRowListWindow(RowListWindow{
 		Title:   title,
@@ -919,13 +918,6 @@ func ShowAgentStatusWindow(
 				return rows, ""
 			}
 			return onSetup(id), ""
-		},
-		OnCheck: func(id int, checked bool) ([]AgentStatusRow, string) {
-			// The signing-confirmation row is this window's only checkbox.
-			if onConfirmChange == nil {
-				return rows, ""
-			}
-			return onConfirmChange(!checked), ""
 		},
 	})
 }

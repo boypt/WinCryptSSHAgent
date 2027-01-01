@@ -35,10 +35,6 @@ func newAgentStatus(menu *Menu) *agentStatus {
 
 func (s *agentStatus) rows() []utils.AgentStatusRow {
 	upstreamAgent.Probe()
-	confirmMode := "Auto"
-	if utils.ConfirmRequired {
-		confirmMode = "Manual"
-	}
 
 	return []utils.AgentStatusRow{
 		{
@@ -87,15 +83,6 @@ func (s *agentStatus) rows() []utils.AgentStatusRow {
 			Detail:     upstreamAgent.Target(),
 			SetupID:    statusSetupUpstreamPipe,
 			HelpText:   `Optional external SSH agent. Identities are merged with local keys; local keys take priority, and signing is forwarded only for keys not held locally. The configured named pipe is shown beside this row.`,
-			GroupBreak: true,
-		},
-		{
-			Name:       "Signing Confirmation",
-			Status:     confirmMode,
-			HelpText:   `Auto Confirm signs without asking. When disabled, each signing request requires approval in a Yes/No dialog. This setting is saved for the current Windows user.`,
-			CheckBox:   true,
-			CheckLabel: "Auto",
-			Checked:    !utils.ConfirmRequired,
 			GroupBreak: true,
 		},
 	}
@@ -175,12 +162,6 @@ Click OK to copy only the configuration block to the clipboard.`
 	}
 }
 
-func (s *agentStatus) changeConfirm(manual bool) []utils.AgentStatusRow {
-	utils.ConfirmRequired = manual
-	utils.SaveConfirmToRegistry(manual)
-	return s.rows()
-}
-
 // Keep the tray event loop responsive while the status window owns its locked
 // OS thread, so menu actions such as Quit are still handled.
 func (s *agentStatus) show() {
@@ -194,7 +175,6 @@ func (s *agentStatus) show() {
 			"Agent Status",
 			rows,
 			s.setup,
-			s.changeConfirm,
 		)
 		s.results <- statusWindowResult{rows: rows, err: err}
 	}()
