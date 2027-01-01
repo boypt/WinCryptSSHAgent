@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"fmt"
+	"log"
 	"os"
 	"sync"
 	"time"
@@ -397,27 +398,34 @@ func (s *CAPIAgent) SetCertificateBlocked(fp [sha256.Size]byte, blocked bool) er
 		}
 		return s.addCertificate(cert, true)
 	}
-	// Auto-load: drop held certs so the next List/Sign reloads the store
-	// with the updated blacklist applied.
+	// Auto-load: reload the store now with the updated blacklist applied, so
+	// the certificate is loaded again immediately rather than on next use.
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.keys != nil {
-		return s.close()
+		if err := s.close(); err != nil {
+			return err
+		}
 	}
-	return nil
+	return s.loadCerts()
 }
 
-// InvalidateLoadedKeys drops held certificates so the next List/Sign reloads
-// the store. Only meaningful under auto-load; under disabled auto-load the
-// loaded set is managed by the restore selection and is left untouched.
-func (s *CAPIAgent) InvalidateLoadedKeys() {
+// ReloadAfterBlockedCleared makes certificates available again right after
+// the blacklist was cleared: under auto-load it reloads the store, otherwise
+// it restores the saved selection. Without this, formerly blocked saved
+// certificates would stay unloaded until the next process start.
+func (s *CAPIAgent) ReloadAfterBlockedCleared() {
 	if !s.autoLoadEnabled() {
+		s.RestoreSelectedCertificates()
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.keys != nil {
 		_ = s.close()
+	}
+	if err := s.loadCerts(); err != nil {
+		log.Printf("capi: reload after clearing blocked keys failed: %v", err)
 	}
 }
 

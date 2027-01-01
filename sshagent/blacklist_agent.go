@@ -135,8 +135,8 @@ func (a *BlacklistAgent) ClearBlockedKeys() error {
 	if err := ClearBlockedKeys(); err != nil {
 		return err
 	}
-	if invalidator, ok := a.inner.(interface{ InvalidateLoadedKeys() }); ok {
-		invalidator.InvalidateLoadedKeys()
+	if reloader, ok := a.inner.(interface{ ReloadAfterBlockedCleared() }); ok {
+		reloader.ReloadAfterBlockedCleared()
 	}
 	return nil
 }

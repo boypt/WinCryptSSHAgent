@@ -416,7 +416,20 @@ func ShowRowListWindow(cfg RowListWindow) error {
 			case row.Status == "Unavailable" || strings.HasSuffix(row.Status, "Blocked"):
 				color = colorUnavailable
 			}
-			drawText(hdc, row.Status, 350, top+10, 185, 23, color)
+			if source, state, found := strings.Cut(row.Status, " · "); found {
+				// Two-line status: source on the name line, state (colored)
+				// on the Detail line, mirroring the left columns.
+				drawText(hdc, source, 350, top+1, 185, 18, colorNeutral)
+				if detailFont != 0 {
+					procStatusSelectObject.Call(hdc, detailFont)
+				}
+				drawText(hdc, state, 350, top+22, 185, 18, color)
+				if detailFont != 0 {
+					procStatusSelectObject.Call(hdc, font)
+				}
+			} else {
+				drawText(hdc, row.Status, 350, top+10, 185, 23, color)
+			}
 			if i < len(rows)-1 {
 				// Uniform separator just below the row's text block; the
 				// previous +35/+49 split struck through Detail lines of

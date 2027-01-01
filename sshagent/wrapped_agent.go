@@ -120,10 +120,10 @@ func (a *WrappedAgent) SetCertificateBlocked(fp [sha256.Size]byte, blocked bool)
 	return fmt.Errorf("Windows certificate-store keys are disabled")
 }
 
-func (a *WrappedAgent) InvalidateLoadedKeys() {
+func (a *WrappedAgent) ReloadAfterBlockedCleared() {
 	for _, backend := range a.agents {
 		if capiAgent, ok := backend.(*CAPIAgent); ok {
-			capiAgent.InvalidateLoadedKeys()
+			capiAgent.ReloadAfterBlockedCleared()
 			return
 		}
 	}

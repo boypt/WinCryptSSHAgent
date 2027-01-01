@@ -184,8 +184,8 @@ func clearSavedKeySelectionsLocked() error {
 	return firstErr
 }
 
-// RestoreSavedCertificates restores only certificates previously selected
-// from the Windows certificate picker.
+// RestoreSavedCertificates restores only certificates enabled in Manage Keys
+// (the saved selection).
 func (s *CAPIAgent) RestoreSavedCertificates(generation uint64) {
 	s.restoreMu.Lock()
 	if s.restoreStarted {
@@ -204,7 +204,12 @@ func (s *CAPIAgent) RestoreSavedCertificates(generation uint64) {
 	if generation != savedKeyGeneration {
 		return
 	}
+	s.restoreSelectedCertificatesLocked()
+}
 
+// restoreSelectedCertificatesLocked loads certificates from the restore
+// allowlist. Callers must hold savedKeyOperationMu.
+func (s *CAPIAgent) restoreSelectedCertificatesLocked() {
 	fingerprints := decodeCertificateFingerprints(readSavedSources(savedCAPIKeysValue))
 	if len(fingerprints) == 0 {
 		return
@@ -219,6 +224,15 @@ func (s *CAPIAgent) RestoreSavedCertificates(generation uint64) {
 			log.Printf("capi: restore selected certificate failed: %v", err)
 		}
 	}
+}
+
+// RestoreSelectedCertificates loads the restore allowlist into the agent.
+// Used after the blacklist is cleared so formerly blocked saved certificates
+// become loaded again without a restart.
+func (s *CAPIAgent) RestoreSelectedCertificates() {
+	savedKeyOperationMu.Lock()
+	defer savedKeyOperationMu.Unlock()
+	s.restoreSelectedCertificatesLocked()
 }
 
 // PubkeyFingerprint identifies an SSH public key by the SHA-256 of its wire
