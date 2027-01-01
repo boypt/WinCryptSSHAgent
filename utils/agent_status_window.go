@@ -746,7 +746,14 @@ func ShowRowListWindow(cfg RowListWindow) error {
 		}
 		nextButtonX += width + 10
 	}
-	if err := createButton("Close", 590, buttonY, 80, 30, statusCloseButtonID, -1); err != nil {
+	closeX := 590
+	if maxScrollOffset(rows) > 0 {
+		// Keep Close clear of the vertical scrollbar at the right edge.
+		if cxVScroll, _, _ := procGetSystemMetrics.Call(2); cxVScroll > 0 {
+			closeX -= int(cxVScroll)
+		}
+	}
+	if err := createButton("Close", closeX, buttonY, 80, 30, statusCloseButtonID, -1); err != nil {
 		return fmt.Errorf("create close button: %w", err)
 	}
 
