@@ -19,6 +19,7 @@ func (s *Pageant) Run(ctx context.Context, handler func(conn io.ReadWriteCloser)
 		return err
 	}
 	defer win.Close()
+	s.status.SetEndpoint(`"Pageant" window + shared memory`)
 	s.status.SetListening()
 	defer s.status.SetUnavailable()
 
@@ -45,6 +46,10 @@ func (*Pageant) AppId() AppId {
 
 func (s *Pageant) Status() string {
 	return s.status.String()
+}
+
+func (s *Pageant) Endpoint() string {
+	return s.status.Endpoint()
 }
 
 func (s *Pageant) Menu(register func(id AppId, name string, handler func())) {

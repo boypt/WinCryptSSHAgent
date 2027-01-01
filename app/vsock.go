@@ -159,6 +159,7 @@ func (s *VSock) Run(ctx context.Context, handler func(conn io.ReadWriteCloser)) 
 		return err
 	}
 
+	s.status.SetEndpoint(utils.HyperVServiceGUID.String())
 	s.status.SetListening()
 	defer s.status.SetUnavailable()
 	defer pipe.Close()
@@ -200,6 +201,10 @@ func (s *VSock) Menu(register func(id AppId, name string, handler func())) {
 
 func (s *VSock) Status() string {
 	return s.status.String()
+}
+
+func (s *VSock) Endpoint() string {
+	return s.status.Endpoint()
 }
 
 func (s *VSock) onClick() {

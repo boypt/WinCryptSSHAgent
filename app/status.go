@@ -11,7 +11,8 @@ const (
 
 // ListenerStatus stores the lifecycle state of an agent transport.
 type ListenerStatus struct {
-	state atomic.Uint32
+	state    atomic.Uint32
+	endpoint atomic.Pointer[string]
 }
 
 func (s *ListenerStatus) SetListening() {
@@ -19,11 +20,27 @@ func (s *ListenerStatus) SetListening() {
 }
 
 func (s *ListenerStatus) SetUnavailable() {
+	s.endpoint.Store(nil)
 	s.state.Store(listenerUnavailable)
 }
 
 func (s *ListenerStatus) SetInactive() {
+	s.endpoint.Store(nil)
 	s.state.Store(listenerInactive)
+}
+
+// SetEndpoint records the actual client-facing endpoint (pipe path, socket
+// file, TCP address, ...) shown in Agent Status. Call it before SetListening.
+func (s *ListenerStatus) SetEndpoint(endpoint string) {
+	s.endpoint.Store(&endpoint)
+}
+
+// Endpoint returns the recorded endpoint, or "" when not listening.
+func (s *ListenerStatus) Endpoint() string {
+	if p := s.endpoint.Load(); p != nil {
+		return *p
+	}
+	return ""
 }
 
 func (s *ListenerStatus) IsListening() bool {

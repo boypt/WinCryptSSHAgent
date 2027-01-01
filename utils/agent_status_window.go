@@ -910,8 +910,7 @@ func ShowAgentStatusWindow(
 	return ShowRowListWindow(RowListWindow{
 		Title:   title,
 		Headers: []string{"Agent", "Status", "Setup"},
-		Footer:  "SecureCRT uses the active named-pipe endpoint.",
-		Height:  610,
+		Height:  560,
 		Rows:    rows,
 		OnSetup: func(id int) ([]AgentStatusRow, string) {
 			if onSetup == nil {

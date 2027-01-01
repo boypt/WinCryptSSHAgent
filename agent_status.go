@@ -40,41 +40,48 @@ func (s *agentStatus) rows() []utils.AgentStatusRow {
 		{
 			Name:     "WinCrypt Pipe",
 			Status:   namedPipeApp.EndpointStatus(app.NAMED_PIPE),
+			Detail:   app.NAMED_PIPE,
 			SetupID:  s.appSetupID(app.APP_WINSSH),
 			HelpText: `Primary Windows named-pipe endpoint: \\.\pipe\wincrypt-ssh-agent. Windows SSH clients use SSH_AUTH_SOCK to select it.`,
 		},
 		{
 			Name:     "OpenSSH Pipe",
 			Status:   namedPipeApp.EndpointStatus(app.COMPAT_NAMED_PIPE),
+			Detail:   app.COMPAT_NAMED_PIPE,
 			SetupID:  statusSetupOpenSSHPipe,
 			HelpText: `Compatibility endpoint: \\.\pipe\openssh-ssh-agent. WinCrypt listens here only when it is free; when no custom upstream is configured, an agent already owning this pipe is used automatically.`,
 		},
 		{
 			Name:     "WSL1 Agent",
 			Status:   wslApp.Status(),
+			Detail:   wslApp.Endpoint(),
 			SetupID:  s.appSetupID(app.APP_WSL),
 			HelpText: `WSL1 connects through the per-user Unix-domain socket wincrypt-wsl.sock. Setup copies the SSH_AUTH_SOCK export command; a localhost TCP bridge is used if Unix sockets are unavailable.`,
 		},
 		{
 			Name:     "Cygwin Agent",
 			Status:   cygwinApp.Status(),
+			Detail:   cygwinApp.Endpoint(),
 			SetupID:  s.appSetupID(app.APP_CYGWIN),
 			HelpText: `Cygwin and MSYS2 use the per-user wincrypt-cygwin.sock socket file, which points to a localhost TCP listener and includes the Cygwin socket handshake.`,
 		},
 		{
 			Name:     "Hyper-V / WSL2 Agent",
 			Status:   vsockApp.Status(),
+			Detail:   vsockApp.Endpoint(),
 			SetupID:  s.appSetupID(app.APP_WSL2),
 			HelpText: `Guests connect to the host over Hyper-V AF_VSOCK service 0x22223333. WSL2/Linux Setup provides a socat command that bridges a guest Unix socket to the service.`,
 		},
 		{
 			Name:     "Pageant Agent",
 			Status:   pageantApp.Status(),
+			Detail:   pageantApp.Endpoint(),
 			HelpText: `Implements the Pageant agent protocol through a hidden Pageant window, WM_COPYDATA messages, and shared memory.`,
 		},
 		{
 			Name:     "XShell Agent",
 			Status:   xshellApp.Status(),
+			Detail:   xshellApp.Endpoint(),
 			HelpText: `Implements XShell's Xagent protocol. A hidden window advertises a per-launch cookie and localhost TCP port for XShell clients.`,
 		},
 		{

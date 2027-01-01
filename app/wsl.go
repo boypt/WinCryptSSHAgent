@@ -54,14 +54,16 @@ func (s *WSL) Run(ctx context.Context, handler func(conn io.ReadWriteCloser)) er
 	}
 	defer l.Close()
 
-	s.status.SetListening()
-	defer s.status.SetUnavailable()
 	if !fallback {
+		s.status.SetEndpoint(winPath2Unix(path))
 		s.help = "export SSH_AUTH_SOCK=" + winPath2Unix(path)
 	} else {
+		s.status.SetEndpoint(l.Addr().String())
 		s.help = fmt.Sprintf("socat UNIX-LISTEN:/tmp/ssh-capi-agent.sock,reuseaddr,fork TCP:localhost:%d &\n", l.Addr().(*net.TCPAddr).Port)
 		s.help += "export SSH_AUTH_SOCK=/tmp/ssh-capi-agent.sock"
 	}
+	s.status.SetListening()
+	defer s.status.SetUnavailable()
 
 	wg := new(sync.WaitGroup)
 	// context cancelled
@@ -94,6 +96,10 @@ func (*WSL) AppId() AppId {
 
 func (s *WSL) Status() string {
 	return s.status.String()
+}
+
+func (s *WSL) Endpoint() string {
+	return s.status.Endpoint()
 }
 
 func (s *WSL) Menu(register func(id AppId, name string, handler func())) {

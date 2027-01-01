@@ -87,6 +87,7 @@ func (s *Cygwin) Run(ctx context.Context, handler func(conn io.ReadWriteCloser))
 	if err != nil {
 		return err
 	}
+	s.status.SetEndpoint(sockfile)
 	s.status.SetListening()
 	defer s.status.SetUnavailable()
 
@@ -126,6 +127,10 @@ func (*Cygwin) AppId() AppId {
 
 func (s *Cygwin) Status() string {
 	return s.status.String()
+}
+
+func (s *Cygwin) Endpoint() string {
+	return s.status.Endpoint()
 }
 
 func (s *Cygwin) Menu(register func(id AppId, name string, handler func())) {

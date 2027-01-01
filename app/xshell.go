@@ -32,6 +32,7 @@ func (s *XShell) Run(ctx context.Context, handler func(conn io.ReadWriteCloser))
 		return err
 	}
 	defer win.Close()
+	s.status.SetEndpoint(win.Listener().Addr().String())
 	s.status.SetListening()
 	defer s.status.SetUnavailable()
 
@@ -75,6 +76,10 @@ func (*XShell) AppId() AppId {
 
 func (s *XShell) Status() string {
 	return s.status.String()
+}
+
+func (s *XShell) Endpoint() string {
+	return s.status.Endpoint()
 }
 
 func (s *XShell) Menu(register func(id AppId, name string, handler func())) {
