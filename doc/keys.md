@@ -27,11 +27,12 @@ work without installing a driver.
 * **Loading:** by default all eligible certificates are (re)loaded from
   the store. With `-disable-capi-autoload` / `WCSA_DISABLE_CAPI_AUTOLOAD=1`
   only certificates you checked in **Manage Keys…** are restored at
-  startup (their SHA-256 fingerprints are kept in the registry, never key
-  material).
-* **OpenSSH certificates:** if `<CommonName>-cert.pub` or
-  `<SerialNumber>-cert.pub` exists in your user profile folder, the same
-  certificate key is additionally offered in OpenSSH-certificate form.
+  startup (only their fingerprints are remembered, never key material).
+* **OpenSSH certificates:** an X.509 certificate cannot be converted into
+  OpenSSH's certificate format, so the agent uses a public-key override:
+  if `<CommonName>-cert.pub` or `<SerialNumber>-cert.pub` exists in your
+  user profile folder, the same certificate key is additionally offered
+  in OpenSSH-certificate form.
 * **PIN / touch:** handled by Windows and the card provider.
   `-disable-pin-cache` clears the smart-card PIN cache after each
   operation; `-touch-notify` shows a reminder during slow signing.
@@ -43,7 +44,7 @@ nothing is written to disk by the agent.
 
 * **Loaded at startup** from `~/.ssh/id_*` (excluding `*.pub` / `*.cert`),
   from extra paths in `WCSA_KEYS` (`;`-separated), and from file paths
-  saved by earlier manual imports (registry `SavedKeyFiles`).
+  saved by earlier manual imports.
 * **Added manually** with **Manage Keys… → Add Key**.
 * **Added by clients:** `ssh-add` over any transport adds to this keyring
   (it is the `Add` target of the composed agent).
@@ -60,8 +61,8 @@ Another SSH agent listening on a Windows named pipe — for example
 [Bitwarden Desktop](https://github.com/bitwarden/clients) or the
 open-source [NativeWarden](https://github.com/hronro/nativewarden).
 
-* **Which pipe:** the pipe set in **Agent Status** (registry
-  `UpstreamPipe`), or — when no pipe is configured — automatically
+* **Which pipe:** the pipe set in **Agent Status**, or — when no pipe is
+  configured — automatically
   `\\.\pipe\openssh-ssh-agent` when WinCryptSSHAgent itself could not
   listen on it because another agent already owns it.
 * **Merging:** upstream identities are merged into every transport's key
@@ -86,7 +87,7 @@ this one label, without distinguishing its original source; conversely
 this label never appears in the host's own **Manage Keys…**, where keys
 carry their real source (`Windows Cert` / `Memory` / `Upstream`). WSL2/Linux guests reach the same host keys through the
 `socat` vsock bridge instead (see the
-[WSL tutorial](wsl_tutorial.md)); there is no guest-side exe involved.
+[YubiKey tutorial](yubikey_tutorial.md)); there is no guest-side exe involved.
 
 ## How the sources combine
 
@@ -102,17 +103,37 @@ carry their real source (`Windows Cert` / `Memory` / `Upstream`). WSL2/Linux gue
 * **ssh-add / remove / lock** act on the memory keyring only. In Hyper-V
   guest mode the forwarding client does not accept added keys.
 
+## Managing keys in the tray UI
+
+* Import failures never block: a decrypt failure shows a warning dialog,
+  while cancelled prompts and unreadable files are skipped with a toast.
+  The startup-only variables (`WCSA_KEYS`, `WCSA_KEY_PASSPHRASE`,
+  `WCSA_ASKPASS`) are cleared from the process environment after
+  auto-load, so manual imports always use the built-in dialog.
+* Manually imported file keys and selected Windows certificates are
+  remembered for later starts; only file paths and SHA-256 certificate
+  fingerprints are remembered, never private-key material.
+* **Manage Keys…** lists all Windows certificates (including blocked and
+  EKU-ineligible ones), in-memory keys, and upstream keys. Its bottom
+  buttons are **Add Key** (import a private key), **Remove All**,
+  **Clear Blocked**, and **Copy Pubkeys** (copy the checked public-key
+  lines, e.g. for `authorized_keys`).
+* **Remove All** removes keys currently held in memory and forgets saved
+  file paths and certificate fingerprints. It does not delete key files
+  or certificates, does not affect upstream keys, and does not clear the
+  block lists. The certificate-store scan resumes on the next start
+  unless `-disable-capi-autoload` is enabled; `~/.ssh` and `WCSA_KEYS`
+  loading is unchanged.
+
 ## Blocking keys
 
-**Manage Keys…** has two independent blacklists, both persisted in the
-registry under `HKCU\Software\WinCryptSSHAgent`:
+**Manage Keys…** has two independent block lists, both remembered across
+restarts:
 
-* `BlockedCAPIKeyFingerprints` — certificate level: a blocked certificate
-  is not loaded, and its plain and OpenSSH-certificate public-key forms
-  are blocked too.
-* `BlockedKeyFingerprints` — public-key level (SHA-256 of the SSH wire
-  encoding): applies across **all** sources, including upstream and
-  Hyper-V host keys.
+* Certificate level: a blocked certificate is not loaded, and its plain
+  and OpenSSH-certificate public-key forms are blocked too.
+* Public-key level: applies across **all** sources, including upstream
+  and Hyper-V host keys.
 
 Unchecking a key in **Manage Keys…** blocks it immediately and across
 restarts; blocked keys are neither listed nor used for signing. Row

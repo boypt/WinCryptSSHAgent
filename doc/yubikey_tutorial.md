@@ -1,6 +1,12 @@
-# Yubikey on WSL
+# YubiKey tutorial
 
-This tutorial will guide you to configure YubiKey so it can be used with SSH under WSL. We will use YubiKey as a PIV Compatible Smart Card. Note that YubiKey also has other modes that can be used for secure SSH access like GPG that are not covered in this tutorial. For where the resulting key is held and which other key sources exist, see [Key sources](keys.md).
+This tutorial guides you to configure a YubiKey as a PIV-compatible smart
+card for SSH — the key creation works the same regardless of client, and
+the last steps show connecting a WSL shell (WSL1 via socket, WSL2 via the
+Hyper-V vsock **Setup**). Note that YubiKey also has other modes that can
+be used for secure SSH access like GPG that are not covered in this
+tutorial. For where the resulting key is held and which other key sources
+exist, see [Key sources](keys.md).
 
 ## Prerequisites
 
@@ -15,7 +21,7 @@ This tutorial will guide you to configure YubiKey so it can be used with SSH und
 
 ### Insert YubiKey into USB port of your computer
    
-You can check with Device Manager (`devmgmt.msc`) that the system recognized your key. It will be listed under *Smart Cards* as *YubiKey Smart Card Minidriver*.
+You can check with Device Manager (`devmgmt.msc`) that the system recognized your key. It will be listed under *Smart Cards* (as *YubiKey Smart Card Minidriver* if you installed Yubico's minidriver, otherwise via Windows' inbox smart-card driver).
 
 ### Change default PIN and PUK
 
@@ -26,7 +32,7 @@ Execute following commands, provide new PIN and PUK when prompted:
 1. `"C:\Program Files\Yubico\YubiKey Manager\ykman.exe" piv access change-puk --puk 12345678`
 1. `"C:\Program Files\Yubico\YubiKey Manager\ykman.exe" piv access change-management-key --generate --protect --touch`
 
-  This will give you a YubiKey with PIN and PUK that is only known to you and requires touch to change keys on it.
+  This will give you a YubiKey with PIN and PUK that is only known to you and requires touch to change keys on it. Note: `set-retries` resets the PIN and PUK to their factory defaults, so run it first, before changing them.
 
 ### Generate Keys
 
@@ -34,9 +40,9 @@ Execute following commands, provide new PIN and PUK when prompted:
 
     Command generates private key inside of YubiKey. It is not possible to extract it so it is very secure. Also it requires a touch every time it is used for authentication.
 
-1. `"C:\Program Files\Yubico\YubiKey Manager\ykman.exe" piv certificates generate --valid-days 365 --subject "SSH Key" 9a "%UserProfile%\Desktop\%username%_public_key.pem"`
+1. `"C:\Program Files\Yubico\YubiKey Manager\ykman.exe" piv certificates generate --valid-days 1825 --subject "CN=SSH Key" 9a "%UserProfile%\Desktop\%username%_public_key.pem"`
 
-    Command generates a certificate from your public key. In brief: Windows needs it when speaking to your YubiKey.
+    Command generates a self-signed certificate for the public key (the `--subject` must be an RFC 4514 name such as `CN=...`). In brief: Windows needs the certificate when speaking to your YubiKey. Pick a long validity (e.g. 5 years): after expiry, regenerate the certificate with this command. If your organization issues certificates instead, create a CSR with `ykman piv certificates request`, have it signed, and import the result with `ykman piv certificates import`.
 
 ### Check Windows Certificate Store 
 
@@ -44,7 +50,7 @@ Execute following commands, provide new PIN and PUK when prompted:
  1. Plug your YubiKey back.
  1. Run Certificate Manager Tool (`certmgr.msc`) and in *Certificates - Current User \ Personal \ Certificates* your certificate named **SSH key** should be visible.
 
-***NOTE:*** Please make sure [Allow ECC certificates to be used for logon and authentication](https://docs.microsoft.com/en-us/windows/security/identity-protection/smart-cards/smart-card-group-policy-and-registry-settings#allow-ecc-certificates-to-be-used-for-logon-and-authentication) in *Group Policy Editor (gpedit.msc) > Computer Configuration > Administrative Templates > Windows Components > Smart Card* is enabled.
+***NOTE:*** The [Allow ECC certificates to be used for logon and authentication](https://learn.microsoft.com/en-us/windows/security/identity-protection/smart-cards/smart-card-group-policy-and-registry-settings#allow-ecc-certificates-to-be-used-for-logon-and-authentication) Group Policy (*gpedit.msc > Computer Configuration > Administrative Templates > Windows Components > Smart Card*) only gates Windows/domain sign-in with ECC certificates — it is not needed for SSH use, only if you also sign in to Windows with this key.
 
 ***NOTE#2:*** If Windows does not recognize your ECC certificate, install the [YubiKey Smart Card Minidriver](https://www.yubico.com/support/download/smart-card-drivers-tools/).
 
@@ -60,15 +66,7 @@ Execute following commands, provide new PIN and PUK when prompted:
 
     A line like `export SSH_AUTH_SOCK=/mnt/c/Users/Jane/wincrypt-wsl.sock` will be copied into your clipboard for WSL1.
 
-    For WSL2 / Hyper-V, lines like this will be copied into your clipboard (this bridges a guest Unix socket to the host over vsock; `ss` must be available):
-    ```
-    export SSH_AUTH_SOCK=/tmp/wincrypt-hv.sock
-    ss -lnx | grep -q $SSH_AUTH_SOCK
-    if [ $? -ne 0 ]; then
-     rm -f $SSH_AUTH_SOCK
-      (setsid nohup socat UNIX-LISTEN:$SSH_AUTH_SOCK,fork SOCKET-CONNECT:40:0:x0000x33332222x02000000x00000000 >/dev/null 2>&1) & disown
-    fi
-    ```
+    For WSL2 / Hyper-V, **Setup** copies the ready-to-paste `socat` snippet that bridges a guest Unix socket to the host over vsock — use the copied text as-is instead of hand-writing it (`ss` must be available in the guest).
 1. Run your WSL console and execute command from previous step.
 1. `ssh` into your target machine, authenticate with credentials used until now.
 1. Right-click the tray icon, select **Manage Keys…**, then click **Copy Pubkeys**.

@@ -9,7 +9,7 @@ extension (clone / fetch / push) and its terminal.
 
 * WinCryptSSHAgent running, with the key you want to use listed in
   **Manage Keys…** (see [Key sources](keys.md)). For a YubiKey PIV key,
-  follow [Yubikey on WSL](wsl_tutorial.md) up to the certificate store
+  follow [YubiKey tutorial](yubikey_tutorial.md) up to the certificate store
   step; the WSL-specific steps are not needed here.
 * Git for Windows (VS Code's Git extension uses its `git.exe`).
 * Windows OpenSSH Client — preinstalled on Windows 10 1803+ / 11.
