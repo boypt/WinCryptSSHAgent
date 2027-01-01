@@ -314,7 +314,10 @@ func ShowRowListWindow(cfg RowListWindow) error {
 		}
 	}
 	buttonY := windowHeight - 84
-	maxRowTop := func() int { return windowHeight - 120 }
+	// Rows must end above the footer/buttons band (footer text starts at
+	// windowHeight-112 when buttons are present or scrolled); a row starting
+	// at the limit occupies up to top+40 including its separator.
+	maxRowTop := func() int { return windowHeight - 156 }
 	maxScrollOffset := func(rs []AgentStatusRow) int {
 		if len(rs) == 0 {
 			return 0
@@ -330,7 +333,7 @@ func ShowRowListWindow(cfg RowListWindow) error {
 		return len(rs) - 1
 	}
 	scrollOffset := 0
-	scrollPage := (windowHeight-120-rowStart)/rowHeight + 1
+	scrollPage := (maxRowTop()-rowStart)/rowHeight + 1
 	if scrollPage < 1 {
 		scrollPage = 1
 	}
