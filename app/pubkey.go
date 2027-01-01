@@ -85,6 +85,19 @@ func managedKeySourceHelp(source string) string {
 	}
 }
 
+func managedKeyFingerprintDisplay(fingerprint string) string {
+	const prefix = "SHA256:"
+	if !strings.HasPrefix(fingerprint, prefix) {
+		return fingerprint
+	}
+	encoded := strings.TrimPrefix(fingerprint, prefix)
+	const headLen, tailLen = 6, 7
+	if len(encoded) <= headLen+tailLen {
+		return fingerprint
+	}
+	return prefix + encoded[:headLen] + " ... " + encoded[len(encoded)-tailLen:]
+}
+
 func managedKeyState(k sshagent.ManagedKey) string {
 	switch {
 	case k.Blocked:
@@ -133,7 +146,7 @@ func (s *PubKeyView) showKeysWindow() {
 			help := strings.Join(helpLines, "\n")
 			rows = append(rows, utils.AgentStatusRow{
 				Name:       k.Comment,
-				Detail:     k.Fingerprint,
+				Detail:     managedKeyFingerprintDisplay(k.Fingerprint),
 				Status:     k.Source + " · " + managedKeyState(k),
 				HelpText:   help,
 				SetupID:    i + 1,
