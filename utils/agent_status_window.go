@@ -276,8 +276,9 @@ func ShowRowListWindow(cfg RowListWindow) error {
 	}
 
 	const (
-		rowStart  = 62
-		rowHeight = 44
+		layoutShift = 8
+		rowStart    = 62 - layoutShift
+		rowHeight   = 44
 	)
 	computeTops := func(rs []AgentStatusRow, offset int) []int {
 		tops := make([]int, len(rs))
@@ -308,7 +309,7 @@ func ShowRowListWindow(cfg RowListWindow) error {
 		if len(tops) > 0 {
 			contentBottom = tops[len(tops)-1] + rowHeight
 		}
-		windowHeight = contentBottom + 128
+		windowHeight = contentBottom + 128 + layoutShift
 		if cap := int(screenHeight) * 9 / 10; windowHeight > cap {
 			windowHeight = cap
 		}
@@ -316,11 +317,11 @@ func ShowRowListWindow(cfg RowListWindow) error {
 			windowHeight = 340
 		}
 	}
-	buttonY := windowHeight - 84
+	buttonY := windowHeight - 84 - layoutShift
 	// Rows must end above the footer/buttons band (footer text starts at
-	// windowHeight-112 when buttons are present or scrolled); a row starting
-	// at the limit occupies up to top+40 including its separator.
-	maxRowTop := func() int { return windowHeight - 156 }
+	// windowHeight-112-layoutShift when buttons are present or scrolled). A row
+	// starting at the limit occupies up to top+40 including its separator.
+	maxRowTop := func() int { return windowHeight - 156 - layoutShift }
 	maxScrollOffset := func(rs []AgentStatusRow) int {
 		if len(rs) == 0 {
 			return 0
@@ -388,7 +389,7 @@ func ShowRowListWindow(cfg RowListWindow) error {
 		headerW := []int{300, 185, 82}
 		for i, header := range cfg.Headers {
 			if i < len(headerX) && header != "" {
-				drawText(hdc, header, headerX[i], 22, headerW[i], 22, colorNeutral)
+				drawText(hdc, header, headerX[i], 22-layoutShift, headerW[i], 22, colorNeutral)
 			}
 		}
 		rowTops := computeTops(rows, scrollOffset)
