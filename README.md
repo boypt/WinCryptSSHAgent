@@ -38,11 +38,18 @@ This repository is a maintained fork based on upstream
 ## Compatibility
 
 One running agent serves all of these client interfaces side by side:
-Windows OpenSSH named pipe, Pageant, Cygwin/MSYS2 socket, WSL (Unix socket
-and Hyper-V vsock), and XShell Xagent. That covers Git for Windows, WSL,
-Windows OpenSSH, PuTTY, JetBrains, SecureCRT, XShell, Cygwin, MinGW, and
-most other SSH clients on Windows. Pageant-protocol clients (PuTTY, XShell,
-JetBrains) need no separate system-wide setting.
+
+| Client / terminal | How it connects | Setup |
+|---|---|---|
+| Windows OpenSSH | Named pipe `\\.\pipe\wincrypt-ssh-agent` (legacy `\\.\pipe\openssh-ssh-agent` when available) | **Agent Status → WinCrypt Pipe → Setup** saves `SSH_AUTH_SOCK` for the current Windows user; restart the terminal. Covers PowerShell/CMD `ssh`, VS Code terminal and Remote-SSH |
+| SecureCRT | Same named pipe | Same Setup (also saves `VANDYKE_SSH_AUTH_SOCK`) |
+| Git for Windows | Named pipe, via the Windows OpenSSH client | Pipe Setup above, plus `git config --global core.sshCommand "C:/Windows/System32/OpenSSH/ssh.exe"` — see [VS Code tutorial](doc/vscode_tutorial.md) |
+| Git Bash / MSYS2 / Cygwin | Cygwin-compatible Unix socket (`wincrypt-cygwin.sock`) | **Agent Status → Cygwin Agent → Setup**, then export `SSH_AUTH_SOCK` in the shell |
+| PuTTY / WinSCP / JetBrains | Pageant protocol | None |
+| XShell | Xagent protocol | None; close the original XAgent if running |
+| WSL1 | Unix socket (`wincrypt-wsl.sock` via a `/mnt/c/...` path) | **Agent Status → WSL1 Agent → Setup**, then export `SSH_AUTH_SOCK` in the distro |
+| WSL2 / Linux guest | Hyper-V vsock, bridged by `socat` to a guest Unix socket | **Agent Status → Hyper-V / WSL2 Agent → Setup**, paste the copied snippet in the guest |
+| Windows guest (Hyper-V) | Same exe in the guest, forwarding all signing over vsock to the host (*HVAgent* mode) | Just run it in the guest; `-i` registers the guest service if needed |
 
 ## Installing
 
@@ -60,13 +67,6 @@ details, **Setup** actions per row (the window stays open), the
 **WinCrypt Pipe → Setup** saves both the Windows OpenSSH and SecureCRT
 variables (`SSH_AUTH_SOCK`, `VANDYKE_SSH_AUTH_SOCK`) for the current user to
 the active pipe endpoint. Restart already-open terminals afterwards.
-
-### Work with Xshell
-
-1. Install and run WinCryptSSHAgent.
-2. Open the session's Properties dialog.
-3. Category **SSH**: select **Use Xagent (SSH agent)** for passphrase handling.
-4. Category **Authentication**: select **Public Key**.
 
 ### Documentation
 
