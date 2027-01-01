@@ -137,6 +137,17 @@ func (a *BlacklistAgent) ImportCertificate() error {
 	return fmt.Errorf("Windows certificate-store keys are disabled")
 }
 
+// SetCertificateBlocked delegates to the inner agent when it has a
+// certificate-store backend.
+func (a *BlacklistAgent) SetCertificateBlocked(fp [32]byte, blocked bool) error {
+	if setter, ok := a.inner.(interface {
+		SetCertificateBlocked([32]byte, bool) error
+	}); ok {
+		return setter.SetCertificateBlocked(fp, blocked)
+	}
+	return fmt.Errorf("Windows certificate-store keys are disabled")
+}
+
 // ClearSavedKeys delegates to the inner agent when supported.
 func (a *BlacklistAgent) ClearSavedKeys() error {
 	if clearer, ok := a.inner.(interface{ ClearSavedKeys() error }); ok {

@@ -122,6 +122,15 @@ func (a *WrappedAgent) ImportCertificate() error {
 
 // ClearSavedKeys clears local in-memory keys and the references restored at
 // startup. It intentionally leaves an external upstream agent untouched.
+func (a *WrappedAgent) SetCertificateBlocked(fp [sha256.Size]byte, blocked bool) error {
+	for _, backend := range a.agents {
+		if capiAgent, ok := backend.(*CAPIAgent); ok {
+			return capiAgent.SetCertificateBlocked(fp, blocked)
+		}
+	}
+	return fmt.Errorf("Windows certificate-store keys are disabled")
+}
+
 func (a *WrappedAgent) ClearSavedKeys() error {
 	savedKeyOperationMu.Lock()
 	defer savedKeyOperationMu.Unlock()

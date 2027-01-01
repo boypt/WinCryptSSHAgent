@@ -2,15 +2,25 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"io"
+	"strings"
+	"sync/atomic"
 
 	"github.com/buptczq/WinCryptSSHAgent/sshagent"
 	"github.com/buptczq/WinCryptSSHAgent/utils"
 	"golang.org/x/crypto/ssh/agent"
 )
 
+const (
+	keysCopyButtonID = 9001
+	keysAddButtonID  = 9002
+)
+
 type PubKeyView struct {
-	ag agent.Agent
+	ag         agent.Agent
+	windowOpen atomic.Bool
 }
 
 func (s *PubKeyView) Run(ctx context.Context, handler func(conn io.ReadWriteCloser)) error {
@@ -23,23 +33,9 @@ func (*PubKeyView) AppId() AppId {
 }
 
 func (s *PubKeyView) Menu(register func(id AppId, name string, handler func())) {
-	register(s.AppId(), "Show Public Keys", s.onClick)
+	register(s.AppId(), "Manage Keys…", s.onManageKeys)
 	register(APP_IMPORT, "Import Key…", s.onImport)
-	register(APP_IMPORT_CAPI, "Add Windows Certificate Key…", s.onImportCAPI)
 	register(APP_CLEAR_KEYS, "Clear Loaded Keys and Saved Selections…", s.onClearKeys)
-}
-
-func (s *PubKeyView) onImportCAPI() {
-	go func() {
-		importer, ok := s.ag.(interface{ ImportCertificate() error })
-		if !ok {
-			utils.MessageBox("Add Windows Certificate Key", "Windows certificate-store keys are disabled.", utils.MB_ICONWARNING)
-			return
-		}
-		if err := importer.ImportCertificate(); err != nil {
-			utils.MessageBoxForeground("Add Windows Certificate Key", err.Error(), utils.MB_ICONWARNING)
-		}
-	}()
 }
 
 func (s *PubKeyView) onClearKeys() {
@@ -62,24 +58,183 @@ func (s *PubKeyView) onClearKeys() {
 	}()
 }
 
-func (s *PubKeyView) onClick() {
-	keys, err := s.ag.List()
-	if err != nil {
-		utils.MessageBox("Error:", err.Error(), utils.MB_ICONWARNING)
+// onManageKeys opens the key-management dialog on its own goroutine/thread so
+// the tray event loop stays responsive; the dialog applies changes live.
+func (s *PubKeyView) onManageKeys() {
+	if !s.windowOpen.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		defer s.windowOpen.Store(false)
+		s.showKeysWindow()
+	}()
+}
+
+func managedKeyState(k sshagent.ManagedKey) string {
+	switch {
+	case k.Blocked:
+		return "Blocked"
+	case k.Loaded:
+		return "Loaded"
+	case k.Reason != "" && k.Reason != "Not selected (auto-load off)":
+		return "Filtered"
+	default:
+		return "Not loaded"
+	}
+}
+
+func (s *PubKeyView) showKeysWindow() {
+	manager, ok := s.ag.(interface {
+		ManagedKeys() ([]sshagent.ManagedKey, error)
+	})
+	if !ok {
+		utils.MessageBoxForeground("Manage Keys", "This agent does not support key management.", utils.MB_ICONWARNING)
 		return
 	}
 
-	var pubkey string
-	if len(keys) == 0 {
-		pubkey = "No Keys"
-	} else {
-		for _, key := range keys {
-			pubkey += key.String() + "\n"
+	current, err := manager.ManagedKeys()
+	if err != nil {
+		utils.MessageBoxForeground("Manage Keys", err.Error(), utils.MB_ICONWARNING)
+		return
+	}
+
+	toRows := func(keys []sshagent.ManagedKey) []utils.AgentStatusRow {
+		rows := make([]utils.AgentStatusRow, 0, len(keys))
+		prevSource := ""
+		for i, k := range keys {
+			help := k.Fingerprint + " " + k.Type
+			if k.Reason != "" {
+				help += "\n" + k.Reason
+			}
+			if k.HasSSHCert {
+				help += "\nAlso offered as an SSH certificate."
+			}
+			if k.PubKeyLine != "" {
+				help += "\n" + k.PubKeyLine
+			}
+			rows = append(rows, utils.AgentStatusRow{
+				Name:       k.Comment,
+				Detail:     k.Fingerprint,
+				Status:     k.Source + " · " + managedKeyState(k),
+				HelpText:   help,
+				SetupID:    i + 1,
+				CheckBox:   true,
+				Checked:    k.Enabled,
+				GroupBreak: prevSource != "" && k.Source != prevSource,
+			})
+			prevSource = k.Source
+		}
+		return rows
+	}
+
+	refresh := func() ([]utils.AgentStatusRow, string) {
+		keys, err := manager.ManagedKeys()
+		if err != nil {
+			return toRows(current), err.Error()
+		}
+		current = keys
+		return toRows(current), ""
+	}
+
+	onCheck := func(id int, enabled bool) ([]utils.AgentStatusRow, string) {
+		if id < 1 || id > len(current) {
+			return toRows(current), "This key list is stale; reopen Manage Keys."
+		}
+		row := current[id-1]
+		blocked := !enabled
+		var err error
+		if row.CertFingerprint != [sha256.Size]byte{} {
+			if setter, ok := s.ag.(interface {
+				SetCertificateBlocked([sha256.Size]byte, bool) error
+			}); ok {
+				err = setter.SetCertificateBlocked(row.CertFingerprint, blocked)
+			} else {
+				err = sshagent.SetBlockedPubkey(row.PubkeyFingerprint, blocked)
+			}
+		} else {
+			err = sshagent.SetBlockedPubkey(row.PubkeyFingerprint, blocked)
+		}
+		rows, msg := refresh()
+		if err != nil {
+			return rows, err.Error()
+		}
+		if enabled && id <= len(current) && !current[id-1].Enabled && current[id-1].Reason != "" {
+			return rows, current[id-1].Reason
+		}
+		return rows, msg
+	}
+
+	onSetup := func(id int) ([]utils.AgentStatusRow, string) {
+		switch id {
+		case keysCopyButtonID:
+			var lines []string
+			for _, k := range current {
+				if k.Enabled {
+					lines = append(lines, k.PubKeyLine)
+				}
+			}
+			if len(lines) == 0 {
+				for _, k := range current {
+					if k.Loaded {
+						lines = append(lines, k.PubKeyLine)
+					}
+				}
+			}
+			if len(lines) == 0 {
+				return toRows(current), "No public keys to copy."
+			}
+			if err := utils.SetClipBoard(strings.Join(lines, "\n")); err != nil {
+				return toRows(current), "Clipboard error: " + err.Error()
+			}
+			return toRows(current), fmt.Sprintf("Copied %d public key(s).", len(lines))
+		case keysAddButtonID:
+			importer, ok := s.ag.(interface{ ImportCertificate() error })
+			if !ok {
+				return toRows(current), "Windows certificate-store keys are disabled."
+			}
+			if err := importer.ImportCertificate(); err != nil {
+				rows, _ := refresh()
+				return rows, err.Error()
+			}
+			rows, msg := refresh()
+			if msg == "" {
+				msg = "Key list refreshed."
+			}
+			return rows, msg
+		}
+		return toRows(current), ""
+	}
+
+	buttons := []utils.RowWindowButton{
+		{ID: keysCopyButtonID, Label: "Copy Public Keys", Width: 150},
+	}
+	for _, k := range current {
+		if k.Source == "Windows Cert" {
+			buttons = append(buttons, utils.RowWindowButton{ID: keysAddButtonID, Label: "Add Windows Certificate…", Width: 190})
+			break
 		}
 	}
 
-	if utils.MessageBox("Public Keys (OK to copy):", pubkey, utils.MB_OKCANCEL) == utils.IDOK {
-		utils.SetClipBoard(pubkey)
+	err = utils.ShowRowListWindow(utils.RowListWindow{
+		Title:   "Manage Keys",
+		Headers: []string{"Public Key", "Source / State", "Enabled"},
+		Footer:  "Checked keys are offered to SSH servers. Uncheck a key to block it.",
+		Rows:    toRows(current),
+		Buttons: buttons,
+		OnSetup: onSetup,
+		OnCheck: onCheck,
+	})
+	if err != nil {
+		var b strings.Builder
+		for _, k := range current {
+			b.WriteString(k.PubKeyLine)
+			b.WriteString("\n")
+		}
+		text := b.String()
+		if text == "" {
+			text = "No Keys"
+		}
+		utils.MessageBoxForeground("Manage Keys", text, utils.MB_OK|utils.MB_ICONINFORMATION)
 	}
 }
 
