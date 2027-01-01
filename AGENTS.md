@@ -11,12 +11,16 @@ Windows-only SSH agent (Go) exposing Windows Certificate Store / smart-card keys
 - `go.mod` replaces `hattya/go.notify => boypt/go.notify v0.2.1` (syncs upstream v0.2.0 and adds missing `windows/arm64` syscall bindings, isomorphic to amd64).
 - Drop the replace once upstream merges/releases an equivalent (go.notify with arm64 files).
 
-## Build & verify
+## Tests, build & verify
 
-- No test suite exists. Verification = a successful cross-compile + `go vet`. Do not invent `go test` expectations.
+- Add unit tests for every new deterministic logic path, especially formatting, state selection, filtering, and precedence rules. Prefer small standard-library, table-driven tests with boundary cases.
+- Keep pure logic in platform-independent packages so it can be tested on Linux. Current portable test command: `go test ./internal/keydisplay`. Do not assume `go test ./...` can run on Linux; the app and many packages call Win32 APIs.
+- For Win32-specific behavior, cross-compile and use the UI smoke-test procedure below instead of writing tests that only assert mocked Win32 calls.
 - `go vet ./...` has pre-existing `possible misuse of unsafe.Pointer` warnings (`utils/pageant.go`, `capi/wincapi.go` - Win32 interop). Don't treat them as regressions; just don't add new ones.
 - The app is GUI + Win32 (`x/sys/windows`, winio, WMI): it cannot run on Linux/macOS. Cross-compile instead:
+  - `go test ./internal/keydisplay` — run portable unit tests.
   - `GOOS=windows GOARCH=amd64 go build` — quick check build
+  - `GOOS=windows GOARCH=amd64 go vet ./...` — static checks (expect only the known unsafe.Pointer warnings above).
   - `make` — full 64-bit build: syncs `versioninfo.json` from the latest `v*` git tag (requires `jq`), runs `go generate`, injects version ldflags (`-X main.agentVersion/...`), outputs `WinCryptSSHAgent.exe`. Restores `versioninfo.json` afterward locally (CI keeps it changed).
   - `make all` → amd64 + arm64; `make <arch>` (`amd64`/`arm64`) → single arch; `make clean` removes built exes and generated `*.syso`.
   - When building manually with `go build`, add `-ldflags "-w -s -H=windowsgui"` (same as in `Makefile`).
@@ -34,9 +38,10 @@ Windows-only SSH agent (Go) exposing Windows Certificate Store / smart-card keys
 - `main.go` — entrypoint: single-instance mutex, systray, debug-log setup, confirm-mode resolution, selects agent backend, launches all `app.Application`s.
 - `app/` — one file per transport/protocol (WSL, Hyper-V vsock, Cygwin socket, named pipe, Pageant, XShell, pubkey view). Each implements the `Application` interface (`app/app.go`); new apps must be added to the `applications` slice in `main.go`.
 - `sshagent/` — agent backends: `CAPIAgent` (Windows CryptoAPI), `KeyRingAgent` (in-memory fallback), `HVAgent` (Hyper-V guest mode), `WrappedAgent` (composes backends). `SourceAgent` tags requests with the transport's full name so backends can report `Source:`.
+- `internal/keydisplay/` — platform-independent key-manager display formatting and state labels; its table-driven unit tests run on Linux.
 - `capi/` — CryptoAPI bindings; `utils/` — Win32 helpers (UAC, WSL2 detection, Hyper-V, notifications, confirm dialog + registry).
 - Runtime mode switch in `main.go`: if `ConnectHyperV` (dial to `HvsockGUIDParent`) succeeds, the process is inside a guest VM and acts as an agent *client* (`HVAgent`) — all signing is forwarded over vsock to the host's WinCryptSSHAgent. On the physical host the dial fails (not supported), so it serves local cert-store keys via CAPI. WSL2/Linux guests use the same vsock service but connect via socat (byte-forwarder) rather than running this exe.
-- Systray menu (`github.com/hattya/go.notify`): the native popup is rebuilt from the Go-side item list on every right-click, and `sysTray.CreateMenu()` replaces that list. `buildMenu()` in `main.go` re-registers all app items plus the Manual/Auto Confirm items — call it from the event-loop goroutine whenever menu state changes.
+- Systray menu (`github.com/hattya/go.notify`): the native popup is rebuilt from the Go-side item list on every right-click, and `sysTray.CreateMenu()` replaces that list. `buildMenu()` in `main.go` currently registers application items, **Agent Status**, and **Exit**; call it from the event-loop goroutine whenever menu state changes. Avoid unnecessary separators in the compact three-item menu.
 
 ## Runtime flags / env (useful when debugging)
 
@@ -53,6 +58,15 @@ Windows-only SSH agent (Go) exposing Windows Certificate Store / smart-card keys
 - Caption icon: `MessageBox` resolves the title-bar icon as exe icon id 1 and falls back to the generic `IDI_APPLICATION` icon after the shift. The foreground watcher (`utils/foreground.go`) sets `WM_SETICON` (`ICON_SMALL` + `ICON_BIG`) with the app icon (ids {2,1}, `LR_SHARED`) once the dialog appears.
 - Focus: a background tray process cannot rely on `MB_SETFOREGROUND` (foreground-lock no-op). `raiseDialogWhenShown` pins the OS thread, finds the `#32770` dialog via `EnumThreadWindows`, and forces foreground via temporary `AttachThreadInput`. Applies to any thread-owned modal dialog.
 - Debugging dialogs from Linux (cannot run): inspect PE resources (e.g. throwaway `debug/pe` lister) for `RT_GROUP_ICON` / `RT_MANIFEST` ids; `WCSA_DEBUG=1` log captures Win32 `HRESULT`s.
+
+## Native UI notes & smoke tests
+
+- The row-list window is partly owner-drawn and partly native child controls. Select the intended font into the paint HDC; send `WM_SETFONT` to buttons, checkboxes, and tooltips too. The current content font is Segoe UI; gray fingerprint details use Consolas. Destroy the parent/child windows before deleting their `HFONT`s.
+- When rows are refreshed or removed, refresh row-index/control-ID mappings, checkbox states, and tooltip hit regions together. Keep scrolling, row separators, checkboxes, and tooltips based on the same row-top calculation.
+- For vertical layout changes, use a named offset and apply it consistently to headers, row tops, child controls, footer/buttons, scroll limits, and auto-sizing. Recheck both short auto-sized lists and tall scrollable lists.
+- Native UI cannot be exercised by Linux cross-compilation alone. For visual/interaction changes, use a throwaway Windows demo harness outside the repo (for example under `/tmp/opencode`) that calls `utils.ShowRowListWindow` with representative static rows and stub callbacks. Build it for Windows amd64, launch on Windows (or via WSL Windows interop), capture a screenshot with PowerShell, and inspect the actual window.
+- The UI smoke pass should include Windows Cert, Memory, and Upstream row groups; check font and spacing, labels/button order, hover tooltips, scrolling, and checkbox actions. Exercise a stub Remove All that removes Memory rows, then verify surviving checkbox IDs/states and tooltip hit regions match the refreshed rows. Keep demo binaries, scripts, and screenshots out of commits.
+- When investigating a busy cursor, time data loading, native row-control creation, tooltip registration, first paint, and foreground activation separately. In one 3-row check, all row-window setup completed in about 32 ms and tooltip registration took about 3 ms, so a multi-second cursor should not be attributed to tooltip text without further evidence. Remove temporary timing instrumentation after diagnosis.
 
 ## Conventions
 

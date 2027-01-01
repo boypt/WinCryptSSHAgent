@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/buptczq/WinCryptSSHAgent/internal/keydisplay"
 	"github.com/buptczq/WinCryptSSHAgent/sshagent"
 	"github.com/buptczq/WinCryptSSHAgent/utils"
 	"golang.org/x/crypto/ssh/agent"
@@ -50,54 +51,6 @@ func (s *PubKeyView) onManageKeys() {
 	}()
 }
 
-func managedKeySourceHelp(source string) string {
-	switch source {
-	case "Windows Cert":
-		return "Windows certificate store certificate."
-	case "Memory":
-		return "Held in memory only, loaded from key files or added by an SSH client via ssh-add."
-	case "Upstream":
-		return "Forwarded from another SSH agent."
-	case "Hyper-V Host":
-		return "Provided by the Hyper-V host agent."
-	default:
-		return source
-	}
-}
-
-func managedKeyTypeDisplay(keyType string) string {
-	return strings.ToUpper(strings.TrimPrefix(keyType, "ssh-"))
-}
-
-func managedKeyFingerprintDisplay(fingerprint string) string {
-	const prefix = "SHA256:"
-	if !strings.HasPrefix(fingerprint, prefix) {
-		return fingerprint
-	}
-	encoded := strings.TrimPrefix(fingerprint, prefix)
-	const hiddenLen = 16
-	if len(encoded) <= hiddenLen {
-		return fingerprint
-	}
-	visibleLen := len(encoded) - hiddenLen
-	headLen := (visibleLen + 1) / 2
-	tailLen := visibleLen - headLen
-	return prefix + encoded[:headLen] + " ... " + encoded[len(encoded)-tailLen:]
-}
-
-func managedKeyState(k sshagent.ManagedKey) string {
-	switch {
-	case k.Blocked:
-		return "Blocked"
-	case k.Loaded:
-		return "Loaded"
-	case k.Reason != "" && k.Reason != "Not selected (auto-load off)":
-		return "Filtered"
-	default:
-		return "Not loaded"
-	}
-}
-
 func (s *PubKeyView) showKeysWindow() {
 	manager, ok := s.ag.(interface {
 		ManagedKeys() ([]sshagent.ManagedKey, error)
@@ -119,9 +72,9 @@ func (s *PubKeyView) showKeysWindow() {
 		for i, k := range keys {
 			// Uniform hover format for every source: description, type,
 			// optional notes, fingerprint last. No public key line.
-			helpLines := []string{managedKeySourceHelp(k.Source)}
+			helpLines := []string{keydisplay.SourceHelp(k.Source)}
 			if k.Type != "" {
-				helpLines = append(helpLines, managedKeyTypeDisplay(k.Type))
+				helpLines = append(helpLines, keydisplay.TypeDisplay(k.Type))
 			}
 			if k.Reason != "" {
 				helpLines = append(helpLines, k.Reason)
@@ -136,12 +89,12 @@ func (s *PubKeyView) showKeysWindow() {
 				if name != "" {
 					name += " "
 				}
-				name += "(" + managedKeyTypeDisplay(k.Type) + ")"
+				name += "(" + keydisplay.TypeDisplay(k.Type) + ")"
 			}
 			rows = append(rows, utils.AgentStatusRow{
 				Name:       name,
-				Detail:     managedKeyFingerprintDisplay(k.Fingerprint),
-				Status:     k.Source + " · " + managedKeyState(k),
+				Detail:     keydisplay.FingerprintDisplay(k.Fingerprint),
+				Status:     k.Source + " · " + keydisplay.State(k.Blocked, k.Loaded, k.Reason),
 				HelpText:   help,
 				SetupID:    i + 1,
 				CheckBox:   true,
