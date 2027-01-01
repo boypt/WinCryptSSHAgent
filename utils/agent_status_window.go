@@ -53,8 +53,8 @@ const (
 	sbThumbTrack     = 5
 	sifRange         = 0x0001
 	sifPage          = 0x0002
-	sifPos           = 0x0010
-	sifTrackPos      = 0x0800
+	sifPos           = 0x0004
+	sifTrackPos      = 0x0010
 	wmEraseBkgnd     = 0x0014
 	wmPaint          = 0x000F
 	wmSetFont        = 0x0030
