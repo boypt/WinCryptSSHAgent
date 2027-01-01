@@ -100,6 +100,9 @@ func (s *PubKeyView) showKeysWindow() {
 		prevSource := ""
 		for i, k := range keys {
 			help := k.Fingerprint + " " + k.Type
+			if k.Source == "Memory" {
+				help = "Held in memory only, loaded from key files or added by an SSH client via ssh-add.\n" + help
+			}
 			if k.Reason != "" {
 				help += "\n" + k.Reason
 			}

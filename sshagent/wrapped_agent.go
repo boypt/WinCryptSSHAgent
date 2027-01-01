@@ -175,7 +175,7 @@ type ManagedKey struct {
 	CertFingerprint   [sha256.Size]byte
 	PubkeyFingerprint [sha256.Size]byte
 	Comment           string
-	Source            string // "Windows Cert", "Keyring", "Upstream", or "Hyper-V Host"
+	Source            string // "Windows Cert", "Memory", "Upstream", or "Hyper-V Host"
 	Type              string
 	Fingerprint       string // SSH SHA256 fingerprint
 	PubKeyLine        string // authorized_keys line
@@ -277,7 +277,7 @@ func (a *WrappedAgent) ManagedKeys() ([]ManagedKey, error) {
 			if _, dup := seenPub[string(k.Blob)]; dup {
 				continue
 			}
-			if row, ok := managedKeyFromAgentKey(k, "Keyring", blockedPub); ok {
+			if row, ok := managedKeyFromAgentKey(k, "Memory", blockedPub); ok {
 				rows = append(rows, row)
 				seenPub[string(k.Blob)] = struct{}{}
 			}

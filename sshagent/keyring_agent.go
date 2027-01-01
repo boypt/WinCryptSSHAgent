@@ -75,7 +75,7 @@ func (s *KeyRingAgent) findKeyComment(pubkey ssh.PublicKey) (string, bool) {
 func (s *KeyRingAgent) AddWithSource(key agent.AddedKey, source string) error {
     err := s.ag.Add(key)
     if err == nil {
-        msg := fmt.Sprintf("Key <%s> has been added to keyring", key.Comment)
+        msg := fmt.Sprintf("Key <%s> has been added to memory", key.Comment)
         if source != "" {
             msg = fmt.Sprintf("%s\nSource: %s", msg, source)
         }
@@ -93,7 +93,7 @@ func (s *KeyRingAgent) RemoveWithSource(key ssh.PublicKey, source string) error 
     comment, _ := s.findKeyComment(key)
     err := s.ag.Remove(key)
     if err == nil {
-        msg := fmt.Sprintf("Key <%s> has been removed from keyring", comment)
+        msg := fmt.Sprintf("Key <%s> has been removed from memory", comment)
         if source != "" {
             msg = fmt.Sprintf("%s\nSource: %s", msg, source)
         }
@@ -105,7 +105,7 @@ func (s *KeyRingAgent) RemoveWithSource(key ssh.PublicKey, source string) error 
 func (s *KeyRingAgent) RemoveAllWithSource(source string) error {
     err := s.ag.RemoveAll()
     if err == nil {
-        msg := "All Keys have been removed from keyring"
+        msg := "All Keys have been removed from memory"
         if source != "" {
             msg = fmt.Sprintf("%s\nSource: %s", msg, source)
         }
@@ -120,7 +120,7 @@ func (s *KeyRingAgent) Remove(key ssh.PublicKey) error {
 	if err == nil {
 		defer utils.NotifyRemove(
 			"Key Removed",
-			"Key <"+comment+"> has been removed from keyring",
+			"Key <"+comment+"> has been removed from memory",
 		)
 	}
 	return err
@@ -131,7 +131,7 @@ func (s *KeyRingAgent) RemoveAll() error {
 	if err == nil {
 		defer utils.NotifyRemove(
 			"Key Removed",
-			"All Keys have been removed from keyring",
+			"All Keys have been removed from memory",
 		)
 	}
 	return err
@@ -155,7 +155,7 @@ func (s *KeyRingAgent) signed(comment, source string) {
 	if utils.ConfirmRequired {
 		return
 	}
-	title := "Authenticated (Keyring)"
+	title := "Authenticated (Memory)"
 	msg := fmt.Sprintf("Key: <%s>", comment)
 	if source != "" {
 		msg = fmt.Sprintf("Key: <%s>\nSource: %s", comment, source)
