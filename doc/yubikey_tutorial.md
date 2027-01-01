@@ -69,7 +69,7 @@ Execute following commands, provide new PIN and PUK when prompted:
     For WSL2 / Hyper-V, **Setup** copies the ready-to-paste `socat` snippet that bridges a guest Unix socket to the host over vsock — use the copied text as-is instead of hand-writing it (`ss` must be available in the guest).
 1. Run your WSL console and execute command from previous step.
 1. `ssh` into your target machine, authenticate with credentials used until now.
-1. Right-click the tray icon, select **Manage Keys…**, then click **Copy Pubkeys**.
+1. Right-click the tray icon, select **Key Manager**, then click **Copy Pubkeys**.
 
     All checked keys in SSH format will be copied. You need to locate one named **SSH key**.
 

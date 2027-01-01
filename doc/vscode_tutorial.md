@@ -8,7 +8,7 @@ extension (clone / fetch / push) and its terminal.
 ## Prerequisites
 
 * WinCryptSSHAgent running, with the key you want to use listed in
-  **Manage Keys…** (see [Key sources](keys.md)). For a YubiKey PIV key,
+  **Key Manager** (see [Key sources](keys.md)). For a YubiKey PIV key,
   follow [YubiKey tutorial](yubikey_tutorial.md) up to the certificate store
   step; the WSL-specific steps are not needed here.
 * Git for Windows (VS Code's Git extension uses its `git.exe`).
@@ -34,7 +34,7 @@ extension (clone / fetch / push) and its terminal.
    `SSH_AUTH_SOCK`.
 4. Verify in PowerShell: `ssh-add -L` lists your key (for a certificate
    key, the comment is the certificate common name).
-5. Copy the public-key line with **Manage Keys… → Copy Pubkeys**, then
+5. Copy the public-key line with **Key Manager → Copy Pubkeys**, then
    follow GitHub's instructions to
    [add it to your account](https://docs.github.com/en/github/authenticating-to-github/connecting-to-github-with-ssh/adding-a-new-ssh-key-to-your-github-account).
 6. Test: `ssh -T git@github.com` — your key may blink / ask for a PIN.
@@ -54,6 +54,6 @@ extension (clone / fetch / push) and its terminal.
   `git config --global core.sshCommand` prints
   `C:/Windows/System32/OpenSSH/ssh.exe`.
 * Wrong key/account is offered: uncheck unwanted keys in
-  **Manage Keys…**, or pin the host in `~/.ssh/config` with
+  **Key Manager**, or pin the host in `~/.ssh/config` with
   `IdentitiesOnly yes` and the matching identity file (only applies to
   file-loaded keys, not certificate-store or upstream keys).

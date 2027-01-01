@@ -56,13 +56,13 @@ func (s *PubKeyView) showKeysWindow() {
 		ManagedKeys() ([]sshagent.ManagedKey, error)
 	})
 	if !ok {
-		utils.MessageBoxForeground("Manage Keys", "This agent does not support key management.", utils.MB_ICONWARNING)
+		utils.MessageBoxForeground("Key Manager", "This agent does not support key management.", utils.MB_ICONWARNING)
 		return
 	}
 
 	current, err := manager.ManagedKeys()
 	if err != nil {
-		utils.MessageBoxForeground("Manage Keys", err.Error(), utils.MB_ICONWARNING)
+		utils.MessageBoxForeground("Key Manager", err.Error(), utils.MB_ICONWARNING)
 		return
 	}
 
@@ -117,7 +117,7 @@ func (s *PubKeyView) showKeysWindow() {
 
 	onCheck := func(id int, enabled bool) ([]utils.AgentStatusRow, string) {
 		if id < 1 || id > len(current) {
-			return toRows(current), "This key list is stale; reopen Manage Keys."
+			return toRows(current), "This key list is stale; reopen Key Manager."
 		}
 		row := current[id-1]
 		blocked := !enabled
@@ -236,7 +236,7 @@ func (s *PubKeyView) showKeysWindow() {
 	}
 
 	err = utils.ShowRowListWindow(utils.RowListWindow{
-		Title:   "Manage Keys",
+		Title:   "Key Manager",
 		Headers: []string{"Public Key", "Source / State", "Enabled"},
 		Footer:  "Checked keys are offered to SSH servers. Uncheck a key to block it.",
 		Rows:    toRows(current),
@@ -254,6 +254,6 @@ func (s *PubKeyView) showKeysWindow() {
 		if text == "" {
 			text = "No Keys"
 		}
-		utils.MessageBoxForeground("Manage Keys", text, utils.MB_OK|utils.MB_ICONINFORMATION)
+		utils.MessageBoxForeground("Key Manager", text, utils.MB_OK|utils.MB_ICONINFORMATION)
 	}
 }

@@ -47,7 +47,7 @@ var Definitions = []Definition{
 		Help: "Off: serve in-memory keys only.", Invert: true, Restart: true},
 	{Key: KeyDisableCapiAutoload, Flag: "disable-capi-autoload", Env: "WCSA_DISABLE_CAPI_AUTOLOAD",
 		Label: "Skip auto-discovery",
-		Help:  "Restore only Manage Keys selections; don't scan the full store.", Restart: true},
+		Help:  "Restore only Key Manager selections; don't scan the full store.", Restart: true},
 	{Key: KeySmartCardLogonOnly, Flag: "smart-card-logon-only", Label: "Smart-card logon only",
 		Help: "Only certs with Client Auth + Smart Card Logon EKU.", Restart: true},
 	{Key: KeyDisablePinCache, Flag: "disable-pin-cache", Label: "Clear smart-card PIN cache",

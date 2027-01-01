@@ -73,7 +73,7 @@ status.
 | `WCSA_KEYS` | Extra private-key files to auto-load, separated by `;` on Windows; cleared from the environment after auto-load. |
 | `WCSA_KEY_PASSPHRASE` | Single passphrase tried for all encrypted keys during auto-load (memory only, never logged); cleared from the environment after auto-load. |
 | `WCSA_CHECKSVR=1` | Before CAPI signing, warn if the Smart Card service is stopped and offer to start it. |
-| `WCSA_DISABLE_CAPI_AUTOLOAD=1` | Skip automatic Windows Certificate Store discovery; certificates enabled in **Manage Keys…** are still restored. |
+| `WCSA_DISABLE_CAPI_AUTOLOAD=1` | Skip automatic Windows Certificate Store discovery; certificates enabled in **Key Manager** are still restored. |
 | `WCSA_TOUCH_NOTIFY=1` | Enable a delayed touch reminder for CAPI signing operations that take longer than 1.5 seconds. |
 | `WCSA_DISABLE_AUTH_NOTIFY=1` | Suppress successful-signing notifications; other notification types remain enabled. |
 | `WCSA_ASKPASS` | Helper program run to obtain a key passphrase during startup auto-load only; the helper inherits the agent's environment, and the variable is cleared after auto-load together with `WCSA_KEYS`/`WCSA_KEY_PASSPHRASE` so later manual imports use the built-in dialog. Modeled on OpenSSH `ssh-add`'s `SSH_ASKPASS`, but intentionally scoped to startup: its main purpose is non-interactive passphrase acquisition when the agent auto-imports keys at launch. |
@@ -88,7 +88,7 @@ Run `WinCryptSSHAgent.exe -h` for the full list.
 | `-i` | Install the Hyper-V guest communication service (requires elevation). |
 | `-confirm` | Force Manual Confirm (same as `WCSA_CONFIRM=1`). |
 | `-disable-capi` | Serve only the in-memory keyring, skip the Windows Certificate Store. |
-| `-disable-capi-autoload` | Skip automatic Windows Certificate Store discovery; restore only certificates enabled in **Manage Keys…**. Also enabled by `WCSA_DISABLE_CAPI_AUTOLOAD=1`. |
+| `-disable-capi-autoload` | Skip automatic Windows Certificate Store discovery; restore only certificates enabled in **Key Manager**. Also enabled by `WCSA_DISABLE_CAPI_AUTOLOAD=1`. |
 | `-touch-notify` | Show a delayed reminder during CAPI signing operations taking longer than 1.5 seconds. Off by default; also enabled by `WCSA_TOUCH_NOTIFY=1`. |
 | `-disable-auth-notify` | Suppress successful-signing notifications; also enabled by `WCSA_DISABLE_AUTH_NOTIFY=1`. An explicit flag value overrides the environment default. |
 | `-disable-pin-cache` | Clear the smart-card PIN cache after each operation. |

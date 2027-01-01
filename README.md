@@ -16,7 +16,7 @@ Maintained fork of [`buptczq/WinCryptSSHAgent`](https://github.com/buptczq/WinCr
 
 ### Fork enhancements
 
-- **Self-service keys** — SSH keys load automatically at startup, or add them anytime in **Manage Keys…**.
+- **Self-service keys** — SSH keys load automatically at startup, or add them anytime in **Key Manager**.
 - **Forward to another agent** — Merge in another agent like [Bitwarden](https://github.com/bitwarden/clients) or [NativeWarden](https://github.com/hronro/nativewarden), and signing for its keys is forwarded there.
 - **Signing confirmation** — Manual/Auto per request, persisted; toasts show the requesting transport.
 - **Pipe compatibility** — primary `\\.\pipe\wincrypt-ssh-agent` since v1.3.0, legacy pipe when available, one-click per-user setup ([changelog](CHANGELOG.md#v130)).
@@ -60,7 +60,7 @@ the active pipe endpoint. Restart already-open terminals afterwards.
 
 | Topic | Where |
 |---|---|
-| Key sources: certificate store, memory, upstream, Hyper-V host; precedence, blocking, **Manage Keys…** | [doc/keys.md](doc/keys.md) |
+| Key sources: certificate store, memory, upstream, Hyper-V host; precedence, blocking, **Key Manager** | [doc/keys.md](doc/keys.md) |
 | YubiKey PIV setup for SSH (incl. connecting WSL1/WSL2 via Setup) | [doc/yubikey_tutorial.md](doc/yubikey_tutorial.md) |
 | VS Code Git over SSH via the Windows OpenSSH pipe | [doc/vscode_tutorial.md](doc/vscode_tutorial.md) |
 | Hyper-V vsock detail, signing confirmation, touch notifications, debug log, environment variables, flags, files, complete uninstall | [doc/advanced.md](doc/advanced.md) |

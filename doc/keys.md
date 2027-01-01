@@ -3,7 +3,7 @@
 WinCryptSSHAgent offers one agent interface to every SSH client, but the
 keys behind it come from up to four different sources. This page describes
 where each key lives, how it gets loaded, and how the sources interact.
-The label in brackets is the **Source** shown in **Manage Keys…**.
+The label in brackets is the **Source** shown in **Key Manager**.
 
 | Source | Label | Private key lives in | Signing happens in |
 |---|---|---|---|
@@ -23,10 +23,10 @@ work without installing a driver.
   Authentication are filtered out; with `-smart-card-logon-only`, only
   certificates carrying **both** Client Authentication and Smart Card
   Logon EKUs are offered. Filtered certificates still appear in
-  **Manage Keys…** with state `Filtered` and the reason.
+  **Key Manager** with state `Filtered` and the reason.
 * **Loading:** by default all eligible certificates are (re)loaded from
   the store. With `-disable-capi-autoload` / `WCSA_DISABLE_CAPI_AUTOLOAD=1`
-  only certificates you checked in **Manage Keys…** are restored at
+  only certificates you checked in **Key Manager** are restored at
   startup (only their fingerprints are remembered, never key material).
 * **OpenSSH certificates:** an X.509 certificate cannot be converted into
   OpenSSH's certificate format, so the agent uses a public-key override:
@@ -45,7 +45,7 @@ nothing is written to disk by the agent.
 * **Loaded at startup** from `~/.ssh/id_*` (excluding `*.pub` / `*.cert`),
   from extra paths in `WCSA_KEYS` (`;`-separated), and from file paths
   saved by earlier manual imports.
-* **Added manually** with **Manage Keys… → Add Key**.
+* **Added manually** with **Key Manager → Add Key**.
 * **Added by clients:** `ssh-add` over any transport adds to this keyring
   (it is the `Add` target of the composed agent).
 * **Encrypted keys:** the passphrase is tried in this order —
@@ -72,7 +72,7 @@ open-source [NativeWarden](https://github.com/hronro/nativewarden).
   forwarded signature too. Each operation dials afresh (2 s timeout), so
   an upstream restart only affects in-flight requests; you are notified
   once per outage.
-* **Manage Keys…** can block upstream keys like any other source, but
+* **Key Manager** can block upstream keys like any other source, but
   **Remove All** does not touch them — they belong to the other agent.
 
 ## Hyper-V host (`Hyper-V Host`)
@@ -80,11 +80,11 @@ open-source [NativeWarden](https://github.com/hronro/nativewarden).
 Not a key store of its own: when this exe runs inside a Hyper-V guest VM
 and reaches the host over vsock, it switches to a pure forwarding client
 (`HVAgent`, see `sshagent/hyperv.go`). All listed keys — labeled
-`Hyper-V Host` in the guest's **Manage Keys…** — and all signatures come
+`Hyper-V Host` in the guest's **Key Manager** — and all signatures come
 from the host's WinCryptSSHAgent, i.e. ultimately from the three sources
 above on the host. The guest UI therefore shows every host key under
 this one label, without distinguishing its original source; conversely
-this label never appears in the host's own **Manage Keys…**, where keys
+this label never appears in the host's own **Key Manager**, where keys
 carry their real source (`Windows Cert` / `Memory` / `Upstream`). WSL2/Linux guests reach the same host keys through the
 `socat` vsock bridge instead (see the
 [YubiKey tutorial](yubikey_tutorial.md)); there is no guest-side exe involved.
@@ -113,7 +113,7 @@ carry their real source (`Windows Cert` / `Memory` / `Upstream`). WSL2/Linux gue
 * Manually imported file keys and selected Windows certificates are
   remembered for later starts; only file paths and SHA-256 certificate
   fingerprints are remembered, never private-key material.
-* **Manage Keys…** lists all Windows certificates (including blocked and
+* **Key Manager** lists all Windows certificates (including blocked and
   EKU-ineligible ones), in-memory keys, and upstream keys. Its bottom
   buttons are **Add Key** (import a private key), **Remove All**,
   **Clear Blocked**, and **Copy Pubkeys** (copy the checked public-key
@@ -127,7 +127,7 @@ carry their real source (`Windows Cert` / `Memory` / `Upstream`). WSL2/Linux gue
 
 ## Blocking keys
 
-**Manage Keys…** has two independent block lists, both remembered across
+**Key Manager** has two independent block lists, both remembered across
 restarts:
 
 * Certificate level: a blocked certificate is not loaded, and its plain
@@ -135,7 +135,7 @@ restarts:
 * Public-key level: applies across **all** sources, including upstream
   and Hyper-V host keys.
 
-Unchecking a key in **Manage Keys…** blocks it immediately and across
+Unchecking a key in **Key Manager** blocks it immediately and across
 restarts; blocked keys are neither listed nor used for signing. Row
 states are `Loaded`, `Blocked`, `Filtered` (ineligible certificate), and
 `Not loaded` (e.g. certificate not selected while auto-load is off).

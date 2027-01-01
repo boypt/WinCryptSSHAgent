@@ -184,7 +184,7 @@ func clearSavedKeySelectionsLocked() error {
 	return firstErr
 }
 
-// RestoreSavedCertificates restores only certificates enabled in Manage Keys
+// RestoreSavedCertificates restores only certificates enabled in Key Manager
 // (the saved selection).
 func (s *CAPIAgent) RestoreSavedCertificates(generation uint64) {
 	s.restoreMu.Lock()

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The key-management dialog is now consistently named **Key Manager** in the tray menu and window title (previously **Manage Keys**).
+
 ## v1.4.0
 
 ### Compatibility
