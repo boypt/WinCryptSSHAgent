@@ -85,6 +85,10 @@ func managedKeySourceHelp(source string) string {
 	}
 }
 
+func managedKeyTypeDisplay(keyType string) string {
+	return strings.ToUpper(strings.TrimPrefix(keyType, "ssh-"))
+}
+
 func managedKeyFingerprintDisplay(fingerprint string) string {
 	const prefix = "SHA256:"
 	if !strings.HasPrefix(fingerprint, prefix) {
@@ -137,7 +141,7 @@ func (s *PubKeyView) showKeysWindow() {
 			// optional notes, fingerprint last. No public key line.
 			helpLines := []string{managedKeySourceHelp(k.Source)}
 			if k.Type != "" {
-				helpLines = append(helpLines, k.Type)
+				helpLines = append(helpLines, managedKeyTypeDisplay(k.Type))
 			}
 			if k.Reason != "" {
 				helpLines = append(helpLines, k.Reason)
@@ -152,7 +156,7 @@ func (s *PubKeyView) showKeysWindow() {
 				if name != "" {
 					name += " "
 				}
-				name += "(" + k.Type + ")"
+				name += "(" + managedKeyTypeDisplay(k.Type) + ")"
 			}
 			rows = append(rows, utils.AgentStatusRow{
 				Name:       name,
