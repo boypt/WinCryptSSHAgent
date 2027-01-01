@@ -164,7 +164,7 @@ const (
 	statusToolInitial   = 3      // TTDT_INITIAL
 )
 
-func createAgentStatusTooltips(hwnd, instance uintptr, rows []AgentStatusRow, rowTops []int) (uintptr, [][]uint16) {
+func createAgentStatusTooltips(hwnd, instance, font uintptr, rows []AgentStatusRow, rowTops []int) (uintptr, [][]uint16) {
 	type initCommonControlsEx struct {
 		size uint32
 		icc  uint32
@@ -199,6 +199,9 @@ func createAgentStatusTooltips(hwnd, instance uintptr, rows []AgentStatusRow, ro
 	)
 	if tooltip == 0 {
 		return 0, nil
+	}
+	if font != 0 {
+		procSendMessage.Call(tooltip, wmSetFont, font, 1)
 	}
 	procSendMessage.Call(tooltip, statusToolMaxWidth, 0, 360)
 	procSendMessage.Call(tooltip, statusToolSetDelay, statusToolInitial, 500)
@@ -337,7 +340,7 @@ func ShowRowListWindow(cfg RowListWindow) error {
 	if scrollPage < 1 {
 		scrollPage = 1
 	}
-	var nameFont uintptr   // Segoe UI font for key names, set after window creation
+	var uiFont uintptr     // Segoe UI font for window text, set after window creation
 	var detailFont uintptr // smaller font for row Detail lines, set after window creation
 
 	instance, _, _ := procGetModuleHandle.Call(0)
@@ -374,7 +377,10 @@ func ShowRowListWindow(cfg RowListWindow) error {
 		var client statusRect
 		procStatusGetClientRect.Call(hwnd, uintptr(unsafe.Pointer(&client)))
 		procStatusFillRect.Call(hdc, uintptr(unsafe.Pointer(&client)), background)
-		font, _, _ := procStatusGetStockObject.Call(17) // DEFAULT_GUI_FONT
+		font, _, _ := procStatusGetStockObject.Call(17) // DEFAULT_GUI_FONT fallback
+		if uiFont != 0 {
+			font = uiFont
+		}
 		oldFont, _, _ := procStatusSelectObject.Call(hdc, font)
 		procStatusSetBkMode.Call(hdc, 1) // TRANSPARENT
 
@@ -409,13 +415,7 @@ func ShowRowListWindow(cfg RowListWindow) error {
 					procStatusSelectObject.Call(hdc, font)
 				}
 			}
-			if nameFont != 0 {
-				procStatusSelectObject.Call(hdc, nameFont)
-			}
 			drawText(hdc, row.Name, 30, nameY, 300, 23, 0)
-			if nameFont != 0 {
-				procStatusSelectObject.Call(hdc, font)
-			}
 			color := uintptr(colorNeutral)
 			switch {
 			case row.Status == "Listening" || row.Status == "Available" || strings.HasSuffix(row.Status, "Loaded"):
@@ -427,13 +427,7 @@ func ShowRowListWindow(cfg RowListWindow) error {
 				// Two-line status: source on the name line, state (colored)
 				// on the Detail line, mirroring the left columns.
 				drawText(hdc, source, 350, top+1, 185, 18, colorNeutral)
-				if detailFont != 0 {
-					procStatusSelectObject.Call(hdc, detailFont)
-				}
 				drawText(hdc, state, 350, top+22, 185, 18, color)
-				if detailFont != 0 {
-					procStatusSelectObject.Call(hdc, font)
-				}
 			} else {
 				drawText(hdc, row.Status, 350, top+10, 185, 23, color)
 			}
@@ -578,15 +572,23 @@ func ShowRowListWindow(cfg RowListWindow) error {
 		}
 		return fmt.Errorf("create status window: %w", createErr)
 	}
-	defer pDestroyWindow.Call(hwnd)
+	defer func() {
+		pDestroyWindow.Call(hwnd)
+		if detailFont != 0 {
+			procStatusDeleteObject.Call(detailFont)
+		}
+		if uiFont != 0 {
+			procStatusDeleteObject.Call(uiFont)
+		}
+	}()
 
-	// Use Segoe UI for names and a smaller monospace font for fingerprint lines.
+	// Use Segoe UI throughout the window and a smaller monospace font for gray fingerprints.
 	if dpi, _, _ := procGetDpiForWindow.Call(hwnd); dpi > 0 {
 		if scaled, _, _ := procMulDiv.Call(9, dpi, 72); scaled > 0 {
 			face, _ := syscall.UTF16FromString("Segoe UI")
 			lf := logFontW{height: -int32(scaled)}
 			copy(lf.faceName[:], face)
-			nameFont, _, _ = procStatusCreateFontIndirectW.Call(uintptr(unsafe.Pointer(&lf)))
+			uiFont, _, _ = procStatusCreateFontIndirectW.Call(uintptr(unsafe.Pointer(&lf)))
 			runtime.KeepAlive(&lf)
 		}
 		if scaled, _, _ := procMulDiv.Call(7, dpi, 72); scaled > 0 {
@@ -597,13 +599,6 @@ func ShowRowListWindow(cfg RowListWindow) error {
 			runtime.KeepAlive(&lf)
 		}
 	}
-	if nameFont != 0 {
-		defer procStatusDeleteObject.Call(nameFont)
-	}
-	if detailFont != 0 {
-		defer procStatusDeleteObject.Call(detailFont)
-	}
-
 	updateScrollInfo := func() {
 		var si scrollInfo
 		si.size = uint32(unsafe.Sizeof(si))
@@ -629,7 +624,7 @@ func ShowRowListWindow(cfg RowListWindow) error {
 		updateScrollInfo()
 	}
 
-	currentTooltip, tooltipTexts := createAgentStatusTooltips(hwnd, instance, rows, computeTops(rows, 0))
+	currentTooltip, tooltipTexts := createAgentStatusTooltips(hwnd, instance, uiFont, rows, computeTops(rows, 0))
 	defer func() {
 		runtime.KeepAlive(tooltipTexts)
 		if currentTooltip != 0 {
@@ -637,7 +632,10 @@ func ShowRowListWindow(cfg RowListWindow) error {
 		}
 	}()
 
-	font, _, _ := procStatusGetStockObject.Call(17) // DEFAULT_GUI_FONT
+	controlFont, _, _ := procStatusGetStockObject.Call(17) // DEFAULT_GUI_FONT fallback
+	if uiFont != 0 {
+		controlFont = uiFont
+	}
 	createButton := func(text string, x, y, width, height int, id uintptr, rowIdx int) error {
 		buttonClass, err := syscall.UTF16PtrFromString("BUTTON")
 		if err != nil {
@@ -670,7 +668,7 @@ func ShowRowListWindow(cfg RowListWindow) error {
 		if rowIdx >= 0 {
 			setupButtons[rowIdx] = button
 		}
-		procSendMessage.Call(button, wmSetFont, font, 1)
+		procSendMessage.Call(button, wmSetFont, controlFont, 1)
 		return nil
 	}
 	createCheckBox := func(text string, x, y, width, height int, checked bool, rowIdx int) error {
@@ -706,7 +704,7 @@ func ShowRowListWindow(cfg RowListWindow) error {
 		checkControlIDs[controlID] = rows[rowIdx].SetupID
 		checkControlRows[controlID] = rowIdx
 		checkBoxes[rowIdx] = button
-		procSendMessage.Call(button, wmSetFont, font, 1)
+		procSendMessage.Call(button, wmSetFont, controlFont, 1)
 		checkState := uintptr(0)
 		if checked {
 			checkState = bstChecked
@@ -738,7 +736,7 @@ func ShowRowListWindow(cfg RowListWindow) error {
 			pDestroyWindow.Call(currentTooltip)
 			currentTooltip = 0
 		}
-		currentTooltip, tooltipTexts = createAgentStatusTooltips(hwnd, instance, rows, computeTops(rows, scrollOffset))
+		currentTooltip, tooltipTexts = createAgentStatusTooltips(hwnd, instance, uiFont, rows, computeTops(rows, scrollOffset))
 	}
 	ensureRowControls := func() error {
 		tops := computeTops(rows, scrollOffset)
