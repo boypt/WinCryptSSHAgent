@@ -26,8 +26,7 @@ type AgentStatusRow struct {
 const (
 	statusWindowClass = "WinCryptSSHAgentStatusWindow"
 
-	statusCloseButtonID      = 1
-	statusAutoConfirmCheckID = 2
+	statusCloseButtonID = 1
 
 	wsOverlapped     = 0x00000000
 	wsCaption        = 0x00C00000
@@ -40,12 +39,14 @@ const (
 	bmSetCheck       = 0x00F1
 	bstChecked       = 1
 	wmClose          = 0x0010
+	wmMouseWheel     = 0x020A
 	wmDestroy        = 0x0002
 	wmCommand        = 0x0111
 	wmEraseBkgnd     = 0x0014
 	wmPaint          = 0x000F
 	wmSetFont        = 0x0030
 	swShow           = 5
+	swHide           = 0
 	swShowWindow     = 0x0040
 	colorBtnFace     = 15
 	color3DShadow    = 16
@@ -117,7 +118,7 @@ const (
 	statusToolInitial   = 3      // TTDT_INITIAL
 )
 
-func createAgentStatusTooltips(hwnd, instance uintptr, rows []AgentStatusRow) (uintptr, [][]uint16) {
+func createAgentStatusTooltips(hwnd, instance uintptr, rows []AgentStatusRow, rowTops []int) (uintptr, [][]uint16) {
 	type initCommonControlsEx struct {
 		size uint32
 		icc  uint32
@@ -157,44 +158,64 @@ func createAgentStatusTooltips(hwnd, instance uintptr, rows []AgentStatusRow) (u
 	procSendMessage.Call(tooltip, statusToolSetDelay, statusToolInitial, 500)
 
 	tooltipTexts := make([][]uint16, 0, len(rows))
-	nextTop := 62
 	for i, row := range rows {
-		if row.GroupBreak {
-			nextTop += 12
+		if row.HelpText == "" || i >= len(rowTops) {
+			continue
 		}
-		if row.HelpText != "" {
-			text, err := syscall.UTF16FromString(row.HelpText)
-			if err == nil {
-				tooltipTexts = append(tooltipTexts, text)
-				tool := statusToolInfo{
-					size:     uint32(unsafe.Sizeof(statusToolInfo{})),
-					flags:    statusToolSubclass,
-					hwnd:     hwnd,
-					id:       uintptr(i + 1),
-					rect:     statusRect{left: 28, top: int32(nextTop), right: 660, bottom: int32(nextTop + 44)},
-					instance: 0,
-					text:     &tooltipTexts[len(tooltipTexts)-1][0],
-				}
-				procSendMessage.Call(tooltip, statusToolAdd, 0, uintptr(unsafe.Pointer(&tool)))
-				runtime.KeepAlive(&tool)
+		top := rowTops[i]
+		text, err := syscall.UTF16FromString(row.HelpText)
+		if err == nil {
+			tooltipTexts = append(tooltipTexts, text)
+			tool := statusToolInfo{
+				size:     uint32(unsafe.Sizeof(statusToolInfo{})),
+				flags:    statusToolSubclass,
+				hwnd:     hwnd,
+				id:       uintptr(i + 1),
+				rect:     statusRect{left: 28, top: int32(top), right: 660, bottom: int32(top + 44)},
+				instance: 0,
+				text:     &tooltipTexts[len(tooltipTexts)-1][0],
 			}
+			procSendMessage.Call(tooltip, statusToolAdd, 0, uintptr(unsafe.Pointer(&tool)))
+			runtime.KeepAlive(&tool)
 		}
-		nextTop += 44
 	}
 	return tooltip, tooltipTexts
 }
 
-// ShowAgentStatusWindow displays a native Win32 window with one row per agent
-// transport. Setup and checkbox actions run without closing the window and
-// return refreshed rows. It uses only system APIs and blocks until closed.
-func ShowAgentStatusWindow(
-	title string,
-	rows []AgentStatusRow,
-	onSetup func(int) []AgentStatusRow,
-	onConfirmChange func(bool) []AgentStatusRow,
-) error {
+// RowWindowButton is an extra action button at the bottom of a row-list
+// window; clicks are reported through RowListWindow.OnSetup with Button.ID.
+type RowWindowButton struct {
+	ID    int
+	Label string
+	Width int // 0 defaults to 140
+}
+
+// RowListWindow describes a native Win32 row-list window: painted rows with a
+// per-row rightmost action (Setup button or checkbox), optional bottom-left
+// buttons, and callbacks that return refreshed rows plus a footer message
+// (empty message keeps the current footer text).
+type RowListWindow struct {
+	Title   string
+	Headers []string // column headers at x=30, 360, 550; missing entries are skipped
+	Footer  string
+	Height  int // 0 = auto-fit rows, capped at 90% of screen height (then scrollable)
+	Rows    []AgentStatusRow
+	Buttons []RowWindowButton
+	OnSetup func(id int) ([]AgentStatusRow, string)
+	OnCheck func(id int, checked bool) ([]AgentStatusRow, string)
+}
+
+// ShowRowListWindow displays a native Win32 row-list window. It uses only
+// system APIs and blocks until closed.
+func ShowRowListWindow(cfg RowListWindow) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
+
+	title := cfg.Title
+	rows := cfg.Rows
+	footerText := cfg.Footer
+	onSetup := cfg.OnSetup
+	onCheck := cfg.OnCheck
 
 	titlePtr, err := syscall.UTF16PtrFromString(title)
 	if err != nil {
@@ -204,6 +225,65 @@ func ShowAgentStatusWindow(
 	if err != nil {
 		return err
 	}
+
+	const (
+		rowStart  = 62
+		rowHeight = 44
+	)
+	computeTops := func(rs []AgentStatusRow, offset int) []int {
+		tops := make([]int, len(rs))
+		next := rowStart
+		for i, r := range rs {
+			if r.GroupBreak {
+				next += 12
+			}
+			tops[i] = next
+			next += rowHeight
+		}
+		if offset > 0 && offset < len(tops) {
+			base := tops[offset]
+			for i := range tops {
+				tops[i] += rowStart - base
+			}
+		}
+		return tops
+	}
+
+	const windowWidth = 700
+	screenWidth, _, _ := procGetSystemMetrics.Call(0)
+	screenHeight, _, _ := procGetSystemMetrics.Call(1)
+	windowHeight := cfg.Height
+	if windowHeight == 0 {
+		tops := computeTops(rows, 0)
+		contentBottom := rowStart
+		if len(tops) > 0 {
+			contentBottom = tops[len(tops)-1] + rowHeight
+		}
+		windowHeight = contentBottom + 128
+		if cap := int(screenHeight) * 9 / 10; windowHeight > cap {
+			windowHeight = cap
+		}
+		if windowHeight < 340 {
+			windowHeight = 340
+		}
+	}
+	buttonY := windowHeight - 84
+	maxRowTop := func() int { return windowHeight - 120 }
+	maxScrollOffset := func(rs []AgentStatusRow) int {
+		if len(rs) == 0 {
+			return 0
+		}
+		if computeTops(rs, 0)[len(rs)-1] <= maxRowTop() {
+			return 0
+		}
+		for k := 1; k < len(rs); k++ {
+			if computeTops(rs, k)[len(rs)-1] <= maxRowTop() {
+				return k
+			}
+		}
+		return len(rs) - 1
+	}
+	scrollOffset := 0
 
 	instance, _, _ := procGetModuleHandle.Call(0)
 	background, _, _ := procStatusGetSysColorBrush.Call(colorBtnFace)
@@ -243,24 +323,26 @@ func ShowAgentStatusWindow(
 		oldFont, _, _ := procStatusSelectObject.Call(hdc, font)
 		procStatusSetBkMode.Call(hdc, 1) // TRANSPARENT
 
-		drawText(hdc, "Agent", 30, 22, 300, 22, colorNeutral)
-		drawText(hdc, "Status", 360, 22, 150, 22, colorNeutral)
-		drawText(hdc, "Setup", 550, 22, 82, 22, colorNeutral)
-		const (
-			rowStart  = 62
-			rowHeight = 44
-		)
-		rowTops := make([]int, len(rows))
-		nextTop := rowStart
-		for i, row := range rows {
-			if row.GroupBreak {
-				nextTop += 12
+		headerX := []int{30, 360, 550}
+		headerW := []int{300, 150, 82}
+		for i, header := range cfg.Headers {
+			if i < len(headerX) && header != "" {
+				drawText(hdc, header, headerX[i], 22, headerW[i], 22, colorNeutral)
 			}
-			rowTops[i] = nextTop
-			nextTop += rowHeight
+		}
+		rowTops := computeTops(rows, scrollOffset)
+		nextTop := rowStart
+		if len(rowTops) > 0 {
+			nextTop = rowTops[len(rowTops)-1] + rowHeight
 		}
 		for i, row := range rows {
+			if i < scrollOffset {
+				continue
+			}
 			top := rowTops[i]
+			if top > maxRowTop() {
+				continue
+			}
 			nameY := top + 10
 			if row.Detail != "" {
 				nameY = top + 1
@@ -268,10 +350,10 @@ func ShowAgentStatusWindow(
 			}
 			drawText(hdc, row.Name, 30, nameY, 300, 23, 0)
 			color := uintptr(colorNeutral)
-			switch row.Status {
-			case "Listening", "Available":
+			switch {
+			case row.Status == "Listening" || row.Status == "Available" || strings.HasSuffix(row.Status, "Loaded"):
 				color = colorListening
-			case "Unavailable":
+			case row.Status == "Unavailable" || strings.HasSuffix(row.Status, "Blocked"):
 				color = colorUnavailable
 			}
 			drawText(hdc, row.Status, 360, top+10, 150, 23, color)
@@ -290,19 +372,38 @@ func ShowAgentStatusWindow(
 			}
 		}
 		footerY := nextTop + 6
-		drawText(hdc, "SecureCRT uses the active named-pipe endpoint.", 30, footerY, 430, 22, colorNeutral)
+		if len(cfg.Buttons) > 0 || scrollOffset > 0 {
+			footerY = buttonY - 28
+		}
+		if footerText != "" {
+			drawText(hdc, footerText, 30, footerY, 560, 22, colorNeutral)
+		}
 		procStatusSelectObject.Call(hdc, oldFont)
 	}
 	messageLoopStarted := false
-	setupControlIDs := make(map[uintptr]int, len(rows))
+	setupControlIDs := make(map[uintptr]int, len(rows))  // controlID -> action ID (Setup buttons / extra buttons)
+	checkControlIDs := make(map[uintptr]int, len(rows))  // controlID -> action ID (checkboxes)
+	checkControlRows := make(map[uintptr]int, len(rows)) // controlID -> row index
+	checkBoxes := make(map[int]uintptr, len(rows))       // row index -> checkbox hwnd
+	setupButtons := make(map[int]uintptr, len(rows))     // row index -> Setup button hwnd
 	pendingSetupID := 0
-	pendingConfirmChange := false
-	pendingAutoConfirm := false
-	var confirmCheckbox uintptr
+	pendingCheckRow := 0
+	pendingCheckID := 0
+	pendingChecked := false
+	hasPendingCheck := false
+	pendingScroll := 0
 	callback := windows.NewCallback(func(hwnd, message, wParam, lParam uintptr) uintptr {
 		switch message {
 		case wmClose:
 			pDestroyWindow.Call(hwnd)
+			return 0
+		case wmMouseWheel:
+			delta := int16(wParam >> 16)
+			if delta > 0 {
+				pendingScroll -= 3
+			} else if delta < 0 {
+				pendingScroll += 3
+			}
 			return 0
 		case wmDestroy:
 			if messageLoopStarted {
@@ -315,10 +416,13 @@ func ShowAgentStatusWindow(
 			case statusCloseButtonID:
 				pDestroyWindow.Call(hwnd)
 				return 0
-			case statusAutoConfirmCheckID:
-				check, _, _ := procSendMessage.Call(confirmCheckbox, bmGetCheck, 0, 0)
-				pendingConfirmChange = true
-				pendingAutoConfirm = check == bstChecked
+			}
+			if rowIdx, ok := checkControlRows[controlID]; ok {
+				check, _, _ := procSendMessage.Call(checkBoxes[rowIdx], bmGetCheck, 0, 0)
+				pendingCheckRow = rowIdx
+				pendingCheckID = checkControlIDs[controlID]
+				pendingChecked = check == bstChecked
+				hasPendingCheck = true
 				return 0
 			}
 			if setupID, ok := setupControlIDs[controlID]; ok {
@@ -346,12 +450,6 @@ func ShowAgentStatusWindow(
 	}
 	defer class.unregister()
 
-	const (
-		windowWidth  = 700
-		windowHeight = 610
-	)
-	screenWidth, _, _ := procGetSystemMetrics.Call(0)
-	screenHeight, _, _ := procGetSystemMetrics.Call(1)
 	x := (int(screenWidth) - windowWidth) / 2
 	y := (int(screenHeight) - windowHeight) / 2
 	style := uintptr(wsOverlapped | wsCaption | wsSysMenu | wsVisible)
@@ -363,7 +461,7 @@ func ShowAgentStatusWindow(
 		uintptr(x),
 		uintptr(y),
 		windowWidth,
-		windowHeight,
+		uintptr(windowHeight),
 		0,
 		0,
 		instance,
@@ -376,16 +474,16 @@ func ShowAgentStatusWindow(
 		return fmt.Errorf("create status window: %w", createErr)
 	}
 	defer pDestroyWindow.Call(hwnd)
-	tooltip, tooltipTexts := createAgentStatusTooltips(hwnd, instance, rows)
+	currentTooltip, tooltipTexts := createAgentStatusTooltips(hwnd, instance, rows, computeTops(rows, 0))
 	defer func() {
 		runtime.KeepAlive(tooltipTexts)
+		if currentTooltip != 0 {
+			pDestroyWindow.Call(currentTooltip)
+		}
 	}()
-	if tooltip != 0 {
-		defer pDestroyWindow.Call(tooltip)
-	}
 
 	font, _, _ := procStatusGetStockObject.Call(17) // DEFAULT_GUI_FONT
-	createButton := func(text string, x, y, width, height int, id uintptr) error {
+	createButton := func(text string, x, y, width, height int, id uintptr, rowIdx int) error {
 		buttonClass, err := syscall.UTF16PtrFromString("BUTTON")
 		if err != nil {
 			return err
@@ -414,10 +512,13 @@ func ShowAgentStatusWindow(
 			}
 			return callErr
 		}
+		if rowIdx >= 0 {
+			setupButtons[rowIdx] = button
+		}
 		procSendMessage.Call(button, wmSetFont, font, 1)
 		return nil
 	}
-	createCheckBox := func(text string, x, y, width, height int, checked bool) error {
+	createCheckBox := func(text string, x, y, width, height int, checked bool, rowIdx int) error {
 		buttonClass, err := syscall.UTF16PtrFromString("BUTTON")
 		if err != nil {
 			return err
@@ -436,7 +537,7 @@ func ShowAgentStatusWindow(
 			uintptr(width),
 			uintptr(height),
 			hwnd,
-			statusAutoConfirmCheckID,
+			uintptr(200+rowIdx),
 			instance,
 			0,
 		)
@@ -446,7 +547,10 @@ func ShowAgentStatusWindow(
 			}
 			return callErr
 		}
-		confirmCheckbox = button
+		controlID := uintptr(200 + rowIdx)
+		checkControlIDs[controlID] = rows[rowIdx].SetupID
+		checkControlRows[controlID] = rowIdx
+		checkBoxes[rowIdx] = button
 		procSendMessage.Call(button, wmSetFont, font, 1)
 		checkState := uintptr(0)
 		if checked {
@@ -455,36 +559,74 @@ func ShowAgentStatusWindow(
 		procSendMessage.Call(button, bmSetCheck, checkState, 0)
 		return nil
 	}
-	const (
-		rowStart  = 62
-		rowHeight = 44
-	)
-	nextTop := rowStart
-	for i, row := range rows {
-		if row.GroupBreak {
-			nextTop += 12
-		}
-		if row.SetupID != 0 {
-			controlID := uintptr(100 + i)
-			setupControlIDs[controlID] = row.SetupID
-			top := nextTop
-			if err := createButton("Setup", 550, top+6, 82, 28, controlID); err != nil {
-				return fmt.Errorf("create %s setup button: %w", row.Name, err)
+	repositionRowControls := func() {
+		tops := computeTops(rows, scrollOffset)
+		place := func(hwnd uintptr, idx int) {
+			if idx < scrollOffset || idx >= len(rows) || tops[idx] > maxRowTop() {
+				procStatusShowWindow.Call(hwnd, swHide)
+				return
 			}
+			procStatusSetWindowPos.Call(hwnd, 0, uintptr(550), uintptr(tops[idx]+6), 0, 0, uintptr(0x0041))
+			procStatusShowWindow.Call(hwnd, swShow)
 		}
-		if row.CheckBox {
-			if err := createCheckBox(row.CheckLabel, 550, nextTop+6, 82, 28, row.Checked); err != nil {
-				return fmt.Errorf("create %s checkbox: %w", row.Name, err)
-			}
+		for idx, control := range setupButtons {
+			place(control, idx)
 		}
-		nextTop += rowHeight
+		for idx, control := range checkBoxes {
+			place(control, idx)
+		}
 	}
-	if err := createButton("Close", 590, 526, 80, 30, statusCloseButtonID); err != nil {
+	replaceTooltips := func() {
+		if currentTooltip != 0 {
+			pDestroyWindow.Call(currentTooltip)
+			currentTooltip = 0
+		}
+		currentTooltip, tooltipTexts = createAgentStatusTooltips(hwnd, instance, rows, computeTops(rows, scrollOffset))
+	}
+	ensureRowControls := func() error {
+		tops := computeTops(rows, scrollOffset)
+		for i, row := range rows {
+			if row.CheckBox {
+				if _, ok := checkBoxes[i]; !ok {
+					if err := createCheckBox(row.CheckLabel, 550, tops[i]+6, 82, 28, row.Checked, i); err != nil {
+						return fmt.Errorf("create %s checkbox: %w", row.Name, err)
+					}
+				}
+			} else if row.SetupID != 0 {
+				if _, ok := setupButtons[i]; !ok {
+					controlID := uintptr(100 + i)
+					setupControlIDs[controlID] = row.SetupID
+					if err := createButton("Setup", 550, tops[i]+6, 82, 28, controlID, i); err != nil {
+						return fmt.Errorf("create %s setup button: %w", row.Name, err)
+					}
+				}
+			}
+		}
+		repositionRowControls()
+		return nil
+	}
+	if err := ensureRowControls(); err != nil {
+		return err
+	}
+	nextButtonX := 24
+	for i, button := range cfg.Buttons {
+		width := button.Width
+		if width <= 0 {
+			width = 140
+		}
+		controlID := uintptr(1000 + i)
+		setupControlIDs[controlID] = button.ID
+		if err := createButton(button.Label, nextButtonX, buttonY, width, 28, controlID, -1); err != nil {
+			return fmt.Errorf("create %s button: %w", button.Label, err)
+		}
+		nextButtonX += width + 10
+	}
+	if err := createButton("Close", 590, buttonY, 80, 30, statusCloseButtonID, -1); err != nil {
 		return fmt.Errorf("create close button: %w", err)
 	}
 
 	setDialogIcon(hwnd)
-	procStatusSetWindowPos.Call(hwnd, 0, uintptr(x), uintptr(y), windowWidth, windowHeight, swShowWindow)
+	procStatusSetWindowPos.Call(hwnd, 0, uintptr(x), uintptr(y), windowWidth, uintptr(windowHeight), swShowWindow)
 	procStatusShowWindow.Call(hwnd, swShow)
 	procStatusUpdateWindow.Call(hwnd)
 	procStatusSetFocus.Call(hwnd)
@@ -512,17 +654,45 @@ func ShowAgentStatusWindow(
 		}
 		pTranslateMessage.Call(uintptr(unsafe.Pointer(&message)))
 		pDispatchMessage.Call(uintptr(unsafe.Pointer(&message)))
-		if pendingConfirmChange {
-			autoConfirm := pendingAutoConfirm
-			pendingConfirmChange = false
-			if onConfirmChange != nil {
-				rows = onConfirmChange(!autoConfirm)
+		if pendingScroll != 0 {
+			newOffset := scrollOffset + pendingScroll
+			pendingScroll = 0
+			if max := maxScrollOffset(rows); newOffset > max {
+				newOffset = max
 			}
-			checkState := uintptr(0)
-			if autoConfirm {
-				checkState = bstChecked
+			if newOffset < 0 {
+				newOffset = 0
 			}
-			procSendMessage.Call(confirmCheckbox, bmSetCheck, checkState, 0)
+			if newOffset != scrollOffset {
+				scrollOffset = newOffset
+				repositionRowControls()
+				replaceTooltips()
+				procStatusInvalidateRect.Call(hwnd, 0, 1)
+				procStatusUpdateWindow.Call(hwnd)
+			}
+		}
+		if hasPendingCheck {
+			rowIdx, id, checked := pendingCheckRow, pendingCheckID, pendingChecked
+			hasPendingCheck = false
+			if onCheck != nil {
+				var msg string
+				rows, msg = onCheck(id, checked)
+				if msg != "" {
+					footerText = msg
+				}
+			}
+			if rowIdx < len(rows) {
+				if checkbox, ok := checkBoxes[rowIdx]; ok {
+					checkState := uintptr(0)
+					if rows[rowIdx].Checked {
+						checkState = bstChecked
+					}
+					procSendMessage.Call(checkbox, bmSetCheck, checkState, 0)
+				}
+			}
+			if err := ensureRowControls(); err != nil && footerText == "" {
+				footerText = err.Error()
+			}
 			procStatusInvalidateRect.Call(hwnd, 0, 1)
 			procStatusUpdateWindow.Call(hwnd)
 			forceForegroundWindow(hwnd)
@@ -530,7 +700,14 @@ func ShowAgentStatusWindow(
 			setupID := pendingSetupID
 			pendingSetupID = 0
 			if onSetup != nil {
-				rows = onSetup(setupID)
+				var msg string
+				rows, msg = onSetup(setupID)
+				if msg != "" {
+					footerText = msg
+				}
+				if err := ensureRowControls(); err != nil && footerText == "" {
+					footerText = err.Error()
+				}
 				procStatusInvalidateRect.Call(hwnd, 0, 1)
 				procStatusUpdateWindow.Call(hwnd)
 				forceForegroundWindow(hwnd)
@@ -538,6 +715,37 @@ func ShowAgentStatusWindow(
 		}
 	}
 	return nil
+}
+
+// ShowAgentStatusWindow displays a native Win32 window with one row per agent
+// transport. Setup and checkbox actions run without closing the window and
+// return refreshed rows. It uses only system APIs and blocks until closed.
+func ShowAgentStatusWindow(
+	title string,
+	rows []AgentStatusRow,
+	onSetup func(int) []AgentStatusRow,
+	onConfirmChange func(bool) []AgentStatusRow,
+) error {
+	return ShowRowListWindow(RowListWindow{
+		Title:   title,
+		Headers: []string{"Agent", "Status", "Setup"},
+		Footer:  "SecureCRT uses the active named-pipe endpoint.",
+		Height:  610,
+		Rows:    rows,
+		OnSetup: func(id int) ([]AgentStatusRow, string) {
+			if onSetup == nil {
+				return rows, ""
+			}
+			return onSetup(id), ""
+		},
+		OnCheck: func(id int, checked bool) ([]AgentStatusRow, string) {
+			// The signing-confirmation row is this window's only checkbox.
+			if onConfirmChange == nil {
+				return rows, ""
+			}
+			return onConfirmChange(!checked), ""
+		},
+	})
 }
 
 // FormatAgentStatusRows is used only if the native status window cannot be
