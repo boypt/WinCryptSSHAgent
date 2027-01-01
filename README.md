@@ -6,34 +6,22 @@
 
 ## Introduction
 
-Windows applications use several incompatible SSH agent interfaces. Native
-OpenSSH clients use a Windows named pipe, PuTTY-family applications use the
-Pageant protocol, Git for Windows, MSYS2 and Cygwin use a Cygwin-compatible
-socket, XShell uses its own Xagent protocol — and WSL clients arrive over
-Unix sockets and Hyper-V vsock.
+Windows SSH clients each speak a different agent protocol (named pipe,
+Pageant, Cygwin socket, Xagent, WSL/vsock). WinCryptSSHAgent serves all of
+them from one tray app, signing with keys from the Windows Certificate
+Store (smart cards such as YubiKey PIV, no driver needed), an in-memory
+keyring, or an external agent like Bitwarden.
 
-WinCryptSSHAgent connects all of these client interfaces to your keys in one
-place, so a single agent serves every client. Keys come from the Windows
-Certificate Store — user certificates and smart cards such as Yubikey PIV
-work natively without installing any driver — from an in-memory keyring
-(auto-loaded `~/.ssh` keys and tray imports, never written to disk), or from
-an external agent such as Bitwarden. It runs as a notification-area
-application.
-
-This repository is a maintained fork based on upstream
-[`buptczq/WinCryptSSHAgent`](https://github.com/buptczq/WinCryptSSHAgent)
-(base commit: `1e526e8`).
+Maintained fork of [`buptczq/WinCryptSSHAgent`](https://github.com/buptczq/WinCryptSSHAgent) (base commit: `1e526e8`).
 
 ### Fork enhancements
 
-- **Self-service key import** — auto-load at startup plus tray import, no `ssh-add` needed.
-- **Signing confirmation** — Manual/Auto mode per signing request, persisted across restarts.
-- **Source-tagged notifications** — toasts show the requesting transport with categorized icons.
-- **Windows ARM64 builds** — amd64 + arm64 binaries from `make`, versioned from Git tags.
-- **Windows OpenSSH pipe compatibility** — a WinCrypt-specific primary pipe (`\\.\pipe\wincrypt-ssh-agent`, since v1.3.0) plus the legacy OpenSSH pipe when available. See the [v1.3.0 changelog](CHANGELOG.md#v130).
-- **Upstream SSH agent support** — connect to external Windows named-pipe agents such as [Bitwarden Desktop](https://github.com/bitwarden/clients) or [NativeWarden](https://github.com/hronro/nativewarden); identities are merged, signing forwarded only for keys not held locally.
-- **Per-user agent setup** — save the Windows OpenSSH and SecureCRT agent variables for the current Windows user from Agent Status.
-- **Broader protocol support** — XShell Xagent (up to XShell 8 build 0119+, incl. agent forwarding), Hyper-V vsock, graceful shutdown.
+- **Self-service keys** — SSH keys load automatically at startup, or add them anytime in **Manage Keys…**.
+- **Forward to another agent** — Merge in another agent like [Bitwarden](https://github.com/bitwarden/clients) or [NativeWarden](https://github.com/hronro/nativewarden), and signing for its keys is forwarded there.
+- **Signing confirmation** — Manual/Auto per request, persisted; toasts show the requesting transport.
+- **Pipe compatibility** — primary `\\.\pipe\wincrypt-ssh-agent` since v1.3.0, legacy pipe when available, one-click per-user setup ([changelog](CHANGELOG.md#v130)).
+- **ARM64 builds** — amd64 + arm64, versioned from Git tags.
+- **More protocols** — XShell Xagent (incl. agent forwarding), Hyper-V vsock.
 
 ## Compatibility
 
