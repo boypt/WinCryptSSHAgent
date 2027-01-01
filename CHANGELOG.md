@@ -2,11 +2,33 @@
 
 ## Unreleased
 
+## v1.4.0
+
 ### Compatibility
 
 - Tray **Show Public Keys** and **Add Windows Certificate Key…** are replaced by a single **Manage Keys…** dialog listing Windows certificates, in-memory keys, and upstream keys with source, state, and SHA-256 fingerprint. The rightmost checkbox takes effect immediately: unchecking blocks the key across restarts (certificates are not loaded; keys from any source are not listed or used for signing), and with `-disable-capi-autoload` checking a certificate saves it to the restore selection. **Copy Pubkeys** copies enabled public keys, and **Clear Blocked** removes all blacklists; the separate certificate picker is gone because the dialog lists the whole store. Hover a row for its full fingerprint and key type.
 - Tray **Import Key…** is moved into **Manage Keys…** as **Add Key**. Its bottom buttons are ordered **Add Key / Remove All / Clear Blocked / Copy Pubkeys**.
 - **Remove All** removes keys held in the app's memory and saved selections; it leaves upstream keys and blocked-key settings in place.
+
+### Features
+
+- A tray **Settings** dialog covers the runtime switches (certificate store use/discovery, smart-card logon filter, PIN cache, signing confirmation, touch/auth notifications, Smart Card service warning, debug log), persisted across restarts with flag > environment > saved > default precedence. The signing-confirmation toggle moves here from **Agent Status**; confirmation, touch reminder, auth notification, PIN cache, and service warning apply immediately, the rest on restart.
+- **Agent Status** now shows the actual client-facing endpoint of each transport (named pipe, Unix socket, TCP, shared memory, Hyper-V).
+- Imported private keys are identified by their key comment instead of the file name.
+
+### Notes
+
+- Key-manager rows use Segoe UI throughout, uppercase key types without the `ssh-` prefix, and fingerprints shortened in the middle (full value on hover). Tray menu labels are streamlined, with a separator before **Exit**.
+- Documentation is reorganized under `doc/` (key sources, advanced configuration, tutorials); the README keeps only the overview and a compatibility table.
+
+## v1.3.2
+
+### Features
+
+- `-smart-card-logon-only` offers only Windows certificates carrying both Client Authentication and Smart Card Logon EKUs; use it when the store holds many certificates not used for smart-card logon. File-imported SSH keys are unaffected.
+- Individual Windows certificates can be selected in the tray and are restored at startup; loaded and saved key selections can be cleared again.
+- Optional security-key touch reminders (`-touch-notify` / `WCSA_TOUCH_NOTIFY=1`) for CAPI signing operations taking longer than 1.5 seconds.
+- Successful-signing notifications can be suppressed with `-disable-auth-notify` / `WCSA_DISABLE_AUTH_NOTIFY=1`; other notifications remain.
 
 ## v1.3.1
 

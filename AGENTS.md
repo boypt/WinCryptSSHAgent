@@ -30,6 +30,7 @@ Windows-only SSH agent (Go) exposing Windows Certificate Store / smart-card keys
 ## Release
 
 - Git remotes: `origin` = upstream `buptczq/WinCryptSSHAgent` (no push access), `pt` = fork `boypt/WinCryptSSHAgent` (the push target; `master` tracks `pt`). Release flow: `git push pt master` first, then create the lightweight tag (`git tag vX.Y.Z`) and `git push pt v*` — never `git push origin` (permission denied). CI only needs the tag (it checks out the tag ref with full history), but mainline must be pushed explicitly: pushing a tag uploads the commits without moving the remote `master` ref.
+- **Before tagging, write the CHANGELOG entry**: move the `## Unreleased` notes under a new `## vX.Y.Z` heading in `CHANGELOG.md` (backfill any missed releases the same way) and push that commit first, so the tagged tree carries the release notes. v1.3.2 and v1.4.0 were tagged without this step and had to be backfilled afterwards.
 - CI (`.github/workflows/go.yml`) triggers only on pushing a `v*` tag: builds amd64 + arm64 via `make all` and uploads `WinCryptSSHAgent*.exe` to a **prerelease**. Full git history is fetched because the version derives from `git describe`.
 - House style after CI: edit the release to a formal/latest one with notes, e.g. `gh release edit vX.Y.Z --notes-file <md> --prerelease=false --latest`. Tags are lightweight.
 
