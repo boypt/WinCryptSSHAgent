@@ -70,6 +70,21 @@ func (s *PubKeyView) onManageKeys() {
 	}()
 }
 
+func managedKeySourceHelp(source string) string {
+	switch source {
+	case "Windows Cert":
+		return "Windows certificate store certificate."
+	case "Memory":
+		return "Held in memory only, loaded from key files or added by an SSH client via ssh-add."
+	case "Upstream":
+		return "Forwarded from another SSH agent."
+	case "Hyper-V Host":
+		return "Provided by the Hyper-V host agent."
+	default:
+		return source
+	}
+}
+
 func managedKeyState(k sshagent.ManagedKey) string {
 	switch {
 	case k.Blocked:
@@ -102,19 +117,20 @@ func (s *PubKeyView) showKeysWindow() {
 		rows := make([]utils.AgentStatusRow, 0, len(keys))
 		prevSource := ""
 		for i, k := range keys {
-			help := k.Fingerprint + " " + k.Type
-			if k.Source == "Memory" {
-				help = "Held in memory only, loaded from key files or added by an SSH client via ssh-add.\n" + help
+			// Uniform hover format for every source: description, type,
+			// optional notes, fingerprint last. No public key line.
+			helpLines := []string{managedKeySourceHelp(k.Source)}
+			if k.Type != "" {
+				helpLines = append(helpLines, k.Type)
 			}
 			if k.Reason != "" {
-				help += "\n" + k.Reason
+				helpLines = append(helpLines, k.Reason)
 			}
 			if k.HasSSHCert {
-				help += "\nAlso offered as an SSH certificate."
+				helpLines = append(helpLines, "Also offered as an SSH certificate.")
 			}
-			if k.PubKeyLine != "" {
-				help += "\n" + k.PubKeyLine
-			}
+			helpLines = append(helpLines, k.Fingerprint)
+			help := strings.Join(helpLines, "\n")
 			rows = append(rows, utils.AgentStatusRow{
 				Name:       k.Comment,
 				Detail:     k.Fingerprint,
