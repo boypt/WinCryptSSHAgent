@@ -296,6 +296,34 @@ func blockedPubkeySet() map[[sha256.Size]byte]struct{} {
 	return blockedSet(&blockedPubkeyCache, blockedKeysValue)
 }
 
+// ClearBlockedKeys removes every entry from both blacklists and invalidates
+// the cached sets.
+func ClearBlockedKeys() error {
+	savedSourcesMu.Lock()
+	defer savedSourcesMu.Unlock()
+
+	key, err := registry.OpenKey(registry.CURRENT_USER, `Software\WinCryptSSHAgent`, registry.SET_VALUE)
+	if err == registry.ErrNotExist {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer key.Close()
+
+	var firstErr error
+	for _, name := range []string{blockedCAPIKeysValue, blockedKeysValue} {
+		if err := key.DeleteValue(name); err != nil && err != registry.ErrNotExist && firstErr == nil {
+			firstErr = err
+		}
+	}
+	blockedMu.Lock()
+	blockedCertCache = nil
+	blockedPubkeyCache = nil
+	blockedMu.Unlock()
+	return firstErr
+}
+
 func savedKeyGenerationChanged(generation uint64) bool {
 	savedKeyOperationMu.Lock()
 	defer savedKeyOperationMu.Unlock()

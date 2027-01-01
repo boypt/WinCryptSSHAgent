@@ -407,6 +407,20 @@ func (s *CAPIAgent) SetCertificateBlocked(fp [sha256.Size]byte, blocked bool) er
 	return nil
 }
 
+// InvalidateLoadedKeys drops held certificates so the next List/Sign reloads
+// the store. Only meaningful under auto-load; under disabled auto-load the
+// loaded set is managed by the restore selection and is left untouched.
+func (s *CAPIAgent) InvalidateLoadedKeys() {
+	if !s.autoLoadEnabled() {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.keys != nil {
+		_ = s.close()
+	}
+}
+
 func (s *CAPIAgent) clearLoadedKeys() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

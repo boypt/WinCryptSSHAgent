@@ -128,6 +128,19 @@ func (a *BlacklistAgent) Extension(extensionType string, contents []byte) ([]byt
 	return nil, agent.ErrExtensionUnsupported
 }
 
+// ClearBlockedKeys removes all blacklist entries and, when the inner agent
+// has a certificate backend in auto-load mode, forces a store reload so
+// formerly blocked certificates become loaded again.
+func (a *BlacklistAgent) ClearBlockedKeys() error {
+	if err := ClearBlockedKeys(); err != nil {
+		return err
+	}
+	if invalidator, ok := a.inner.(interface{ InvalidateLoadedKeys() }); ok {
+		invalidator.InvalidateLoadedKeys()
+	}
+	return nil
+}
+
 // SetCertificateBlocked delegates to the inner agent when it has a
 // certificate-store backend.
 func (a *BlacklistAgent) SetCertificateBlocked(fp [32]byte, blocked bool) error {

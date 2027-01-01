@@ -13,7 +13,10 @@ import (
 	"golang.org/x/crypto/ssh/agent"
 )
 
-const keysCopyButtonID = 9001
+const (
+	keysCopyButtonID         = 9001
+	keysClearBlockedButtonID = 9002
+)
 
 type PubKeyView struct {
 	ag         agent.Agent
@@ -187,12 +190,34 @@ func (s *PubKeyView) showKeysWindow() {
 				return toRows(current), "Clipboard error: " + err.Error()
 			}
 			return toRows(current), fmt.Sprintf("Copied %d public key(s).", len(lines))
+		case keysClearBlockedButtonID:
+			if utils.MessageBoxForeground(
+				"Clear Blocked Keys",
+				"Remove all blocked keys from every source?\nBlocked keys will become available again.",
+				utils.MB_YESNO|utils.MB_ICONWARNING,
+			) != utils.IDYES {
+				return toRows(current), ""
+			}
+			clearer, ok := s.ag.(interface{ ClearBlockedKeys() error })
+			if !ok {
+				return toRows(current), "This agent does not support clearing blocked keys."
+			}
+			if err := clearer.ClearBlockedKeys(); err != nil {
+				rows, _ := refresh()
+				return rows, err.Error()
+			}
+			rows, msg := refresh()
+			if msg == "" {
+				msg = "All blocked keys cleared."
+			}
+			return rows, msg
 		}
 		return toRows(current), ""
 	}
 
 	buttons := []utils.RowWindowButton{
 		{ID: keysCopyButtonID, Label: "Copy Public Keys", Width: 150},
+		{ID: keysClearBlockedButtonID, Label: "Clear Blocked", Width: 120},
 	}
 
 	err = utils.ShowRowListWindow(utils.RowListWindow{
