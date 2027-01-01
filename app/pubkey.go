@@ -35,7 +35,7 @@ func (*PubKeyView) AppId() AppId {
 }
 
 func (s *PubKeyView) Menu(register func(id AppId, name string, handler func())) {
-	register(s.AppId(), "Manage Keys…", s.onManageKeys)
+	register(s.AppId(), "Key Manager", s.onManageKeys)
 }
 
 // onManageKeys opens the key-management dialog on its own goroutine/thread so

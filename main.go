@@ -274,10 +274,8 @@ func main() {
 		for _, v := range applications {
 			v.Menu(menu.Register)
 		}
-		menu.menu.Sep()
 		menu.menu.Item("Agent Status", app.MENU_AGENT_STATUS)
-		menu.menu.Sep()
-		menu.menu.Item("Quit", app.MENU_QUIT)
+		menu.menu.Item("Exit", app.MENU_QUIT)
 	}
 
 	// show systray
