@@ -337,6 +337,7 @@ func ShowRowListWindow(cfg RowListWindow) error {
 	if scrollPage < 1 {
 		scrollPage = 1
 	}
+	var nameFont uintptr   // Segoe UI font for key names, set after window creation
 	var detailFont uintptr // smaller font for row Detail lines, set after window creation
 
 	instance, _, _ := procGetModuleHandle.Call(0)
@@ -408,7 +409,13 @@ func ShowRowListWindow(cfg RowListWindow) error {
 					procStatusSelectObject.Call(hdc, font)
 				}
 			}
+			if nameFont != 0 {
+				procStatusSelectObject.Call(hdc, nameFont)
+			}
 			drawText(hdc, row.Name, 30, nameY, 300, 23, 0)
+			if nameFont != 0 {
+				procStatusSelectObject.Call(hdc, font)
+			}
 			color := uintptr(colorNeutral)
 			switch {
 			case row.Status == "Listening" || row.Status == "Available" || strings.HasSuffix(row.Status, "Loaded"):
@@ -573,15 +580,25 @@ func ShowRowListWindow(cfg RowListWindow) error {
 	}
 	defer pDestroyWindow.Call(hwnd)
 
-	// Smaller font for Detail (fingerprint) lines: 7pt vs the 8pt GUI default.
+	// Use Segoe UI for names and a smaller monospace font for fingerprint lines.
 	if dpi, _, _ := procGetDpiForWindow.Call(hwnd); dpi > 0 {
-		if scaled, _, _ := procMulDiv.Call(7, dpi, 72); scaled > 0 {
+		if scaled, _, _ := procMulDiv.Call(9, dpi, 72); scaled > 0 {
 			face, _ := syscall.UTF16FromString("Segoe UI")
+			lf := logFontW{height: -int32(scaled)}
+			copy(lf.faceName[:], face)
+			nameFont, _, _ = procStatusCreateFontIndirectW.Call(uintptr(unsafe.Pointer(&lf)))
+			runtime.KeepAlive(&lf)
+		}
+		if scaled, _, _ := procMulDiv.Call(7, dpi, 72); scaled > 0 {
+			face, _ := syscall.UTF16FromString("Consolas")
 			lf := logFontW{height: -int32(scaled)}
 			copy(lf.faceName[:], face)
 			detailFont, _, _ = procStatusCreateFontIndirectW.Call(uintptr(unsafe.Pointer(&lf)))
 			runtime.KeepAlive(&lf)
 		}
+	}
+	if nameFont != 0 {
+		defer procStatusDeleteObject.Call(nameFont)
 	}
 	if detailFont != 0 {
 		defer procStatusDeleteObject.Call(detailFont)
