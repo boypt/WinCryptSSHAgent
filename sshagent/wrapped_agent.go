@@ -2,8 +2,11 @@ package sshagent
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
@@ -162,6 +165,140 @@ func (a *WrappedAgent) Unlock(passphrase []byte) error {
 
 func (a *WrappedAgent) Signers() ([]ssh.Signer, error) {
 	return a.agents[0].Signers()
+}
+
+// ManagedKey is one row of the key-management dialog. Enabled is the
+// checkbox state (the user's effective preference), Loaded whether the key is
+// currently offered, and Blocked whether any blacklist level blocks it.
+type ManagedKey struct {
+	ID                string // "cert:<hex cert fingerprint>" or "pub:<hex pubkey fingerprint>"
+	CertFingerprint   [sha256.Size]byte
+	PubkeyFingerprint [sha256.Size]byte
+	Comment           string
+	Source            string // "Windows Cert", "Keyring", "Upstream", or "Hyper-V Host"
+	Type              string
+	Fingerprint       string // SSH SHA256 fingerprint
+	PubKeyLine        string // authorized_keys line
+	Enabled           bool
+	Loaded            bool
+	Blocked           bool
+	Reason            string // why the key is not loaded, when applicable
+	HasSSHCert        bool
+}
+
+func managedKeyFromAgentKey(k *agent.Key, source string, blocked map[[sha256.Size]byte]struct{}) (ManagedKey, bool) {
+	pub, err := ssh.ParsePublicKey(k.Blob)
+	if err != nil {
+		return ManagedKey{}, false
+	}
+	fp := PubkeyFingerprint(k.Blob)
+	_, isBlocked := blocked[fp]
+	line := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub)))
+	if k.Comment != "" {
+		line += " " + k.Comment
+	}
+	return ManagedKey{
+		ID:                "pub:" + hex.EncodeToString(fp[:]),
+		PubkeyFingerprint: fp,
+		Comment:           k.Comment,
+		Source:            source,
+		Type:              pub.Type(),
+		Fingerprint:       ssh.FingerprintSHA256(pub),
+		PubKeyLine:        line,
+		Enabled:           !isBlocked,
+		Loaded:            !isBlocked,
+		Blocked:           isBlocked,
+	}, true
+}
+
+// ManagedKeys enumerates keys from every backend for the management dialog:
+// all cert-store certificates (including blocked/ineligible), keyring keys,
+// and upstream keys not already represented locally.
+func (a *WrappedAgent) ManagedKeys() ([]ManagedKey, error) {
+	blockedPub := blockedPubkeySet()
+	var capiBackend *CAPIAgent
+	var keyringBackend *KeyRingAgent
+	for _, backend := range a.agents {
+		switch b := backend.(type) {
+		case *CAPIAgent:
+			capiBackend = b
+		case *KeyRingAgent:
+			keyringBackend = b
+		}
+	}
+
+	rows := make([]ManagedKey, 0)
+	seenPub := make(map[string]struct{})
+
+	if capiBackend != nil {
+		catalog, err := capiBackend.CatalogCertificates()
+		if err != nil {
+			return nil, err
+		}
+		autoload := capiBackend.autoLoadEnabled()
+		for _, entry := range catalog {
+			pubFP := PubkeyFingerprint(entry.Pubkey.Marshal())
+			_, pubBlocked := blockedPub[pubFP]
+			blocked := entry.Blocked || pubBlocked
+			enabled := entry.Eligible && !blocked && (autoload || entry.SavedSelected)
+			line := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(entry.Pubkey)))
+			if entry.Comment != "" {
+				line += " " + entry.Comment
+			}
+			reason := entry.IneligibleReason
+			if reason == "" && !autoload && !entry.SavedSelected && !blocked {
+				reason = "Not selected (auto-load off)"
+			}
+			rows = append(rows, ManagedKey{
+				ID:                "cert:" + hex.EncodeToString(entry.Fingerprint[:]),
+				CertFingerprint:   entry.Fingerprint,
+				PubkeyFingerprint: pubFP,
+				Comment:           entry.Comment,
+				Source:            "Windows Cert",
+				Type:              entry.Pubkey.Type(),
+				Fingerprint:       ssh.FingerprintSHA256(entry.Pubkey),
+				PubKeyLine:        line,
+				Enabled:           enabled,
+				Loaded:            entry.Loaded && !pubBlocked,
+				Blocked:           blocked,
+				Reason:            reason,
+				HasSSHCert:        entry.HasSSHCert,
+			})
+			seenPub[string(entry.Pubkey.Marshal())] = struct{}{}
+		}
+	}
+
+	if keyringBackend != nil {
+		keys, err := keyringBackend.List()
+		if err != nil {
+			return nil, err
+		}
+		for _, k := range keys {
+			if _, dup := seenPub[string(k.Blob)]; dup {
+				continue
+			}
+			if row, ok := managedKeyFromAgentKey(k, "Keyring", blockedPub); ok {
+				rows = append(rows, row)
+				seenPub[string(k.Blob)] = struct{}{}
+			}
+		}
+	}
+
+	if a.upstream != nil {
+		if keys, err := a.upstream.List(); err == nil {
+			for _, k := range keys {
+				if _, dup := seenPub[string(k.Blob)]; dup {
+					continue
+				}
+				if row, ok := managedKeyFromAgentKey(k, "Upstream", blockedPub); ok {
+					rows = append(rows, row)
+					seenPub[string(k.Blob)] = struct{}{}
+				}
+			}
+		}
+	}
+
+	return rows, nil
 }
 
 func (a *WrappedAgent) Extension(extensionType string, contents []byte) ([]byte, error) {

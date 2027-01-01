@@ -228,6 +228,7 @@ func main() {
 		keyring = sshagent.NewKeyRingAgent()
 		ag = sshagent.NewWrappedAgent(keyring, []agent.Agent{agent.Agent(capiAgent)}, upstreamAgent)
 	}
+	ag = sshagent.NewBlacklistAgent(ag)
 	startupKeyGeneration := sshagent.SavedKeyGeneration()
 	if capiAgent != nil {
 		capiAgent.PrepareSavedCertificateRestore()
