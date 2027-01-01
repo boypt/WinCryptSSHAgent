@@ -1,9 +1,13 @@
 package sshagent
 
 import (
+	"bytes"
+	"crypto"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"log"
+	"math/big"
 	"os"
 	"path/filepath"
 	"sort"
@@ -59,7 +63,7 @@ func parseKeyFile(path string, generation uint64) (agent.AddedKey, error) {
 		}
 		for _, pp := range candidates {
 			if k, err := ssh.ParseRawPrivateKeyWithPassphrase(raw, []byte(pp)); err == nil {
-				return agent.AddedKey{PrivateKey: k, Comment: base}, nil
+				return agent.AddedKey{PrivateKey: k, Comment: keyComment(path, raw, k)}, nil
 			}
 		}
 		keyName := strings.TrimSuffix(base, filepath.Ext(base))
@@ -71,7 +75,7 @@ func parseKeyFile(path string, generation uint64) (agent.AddedKey, error) {
 		case utils.AskPassSucceeded:
 			if k, err := ssh.ParseRawPrivateKeyWithPassphrase(raw, []byte(pp)); err == nil {
 				cachePassphraseIfCurrent(generation, pp)
-				return agent.AddedKey{PrivateKey: k, Comment: base}, nil
+				return agent.AddedKey{PrivateKey: k, Comment: keyComment(path, raw, k)}, nil
 			}
 			// Wrong password: fall through to CredUI for another chance.
 		case utils.AskPassCancelled:
@@ -85,12 +89,125 @@ func parseKeyFile(path string, generation uint64) (agent.AddedKey, error) {
 		}
 		if k, perr := ssh.ParseRawPrivateKeyWithPassphrase(raw, []byte(pp)); perr == nil {
 			cachePassphraseIfCurrent(generation, pp)
-			return agent.AddedKey{PrivateKey: k, Comment: base}, nil
+			return agent.AddedKey{PrivateKey: k, Comment: keyComment(path, raw, k)}, nil
 		} else {
 			return agent.AddedKey{}, fmt.Errorf("%w for <%s>: %v", ErrDecryptFailed, base, perr)
 		}
 	}
-	return agent.AddedKey{PrivateKey: key, Comment: filepath.Base(path)}, nil
+	return agent.AddedKey{PrivateKey: key, Comment: keyComment(path, raw, key)}, nil
+}
+
+// keyComment picks the display identity for an imported private key: the
+// comment embedded in an unencrypted OpenSSH-formatted key, else the comment
+// of a sibling <path>.pub whose public key matches this private key, else
+// the file name. Traditional PEM/PKCS#8 keys carry no comment, and the
+// embedded comment of an encrypted OpenSSH key is unreadable without
+// reimplementing its decryption, so those fall through to .pub/filename.
+// x/crypto/ssh discards the embedded comment when parsing, hence the
+// minimal re-parse of the plaintext container here.
+func keyComment(path string, raw []byte, priv interface{}) string {
+	if c := openSSHEmbeddedComment(raw); c != "" {
+		return c
+	}
+	if c := siblingPubComment(path, priv); c != "" {
+		return c
+	}
+	return filepath.Base(path)
+}
+
+func openSSHEmbeddedComment(raw []byte) string {
+	block, _ := pem.Decode(raw)
+	if block == nil || block.Type != "OPENSSH PRIVATE KEY" {
+		return ""
+	}
+	const magic = "openssh-key-v1\x00"
+	if len(block.Bytes) < len(magic) || string(block.Bytes[:len(magic)]) != magic {
+		return ""
+	}
+	var w struct {
+		CipherName   string
+		KdfName      string
+		KdfOpts      string
+		NumKeys      uint32
+		PubKey       []byte
+		PrivKeyBlock []byte
+	}
+	if err := ssh.Unmarshal(block.Bytes[len(magic):], &w); err != nil || w.CipherName != "none" || w.NumKeys != 1 {
+		return ""
+	}
+	var pk1 struct {
+		Check1  uint32
+		Check2  uint32
+		Keytype string
+		Rest    []byte `ssh:"rest"`
+	}
+	if err := ssh.Unmarshal(w.PrivKeyBlock, &pk1); err != nil || pk1.Check1 != pk1.Check2 {
+		return ""
+	}
+	var comment string
+	switch pk1.Keytype {
+	case ssh.KeyAlgoRSA:
+		var k struct {
+			N, E, D, Iqmp, P, Q *big.Int
+			Comment             string
+			Pad                 []byte `ssh:"rest"`
+		}
+		if err := ssh.Unmarshal(pk1.Rest, &k); err == nil {
+			comment = k.Comment
+		}
+	case ssh.KeyAlgoED25519:
+		var k struct {
+			Pub, Priv []byte
+			Comment   string
+			Pad       []byte `ssh:"rest"`
+		}
+		if err := ssh.Unmarshal(pk1.Rest, &k); err == nil {
+			comment = k.Comment
+		}
+	case ssh.KeyAlgoECDSA256, ssh.KeyAlgoECDSA384, ssh.KeyAlgoECDSA521:
+		var k struct {
+			Curve   string
+			Pub     []byte
+			D       *big.Int
+			Comment string
+			Pad     []byte `ssh:"rest"`
+		}
+		if err := ssh.Unmarshal(pk1.Rest, &k); err == nil {
+			comment = k.Comment
+		}
+	}
+	return strings.TrimSpace(comment)
+}
+
+func siblingPubComment(path string, priv interface{}) string {
+	signer, ok := priv.(crypto.Signer)
+	if !ok {
+		return ""
+	}
+	want, err := ssh.NewPublicKey(signer.Public())
+	if err != nil {
+		return ""
+	}
+	data, err := os.ReadFile(path + ".pub")
+	if err != nil {
+		return ""
+	}
+	pub, comment, _, _, err := ssh.ParseAuthorizedKey(data)
+	if err != nil {
+		return ""
+	}
+	if cert, ok := pub.(*ssh.Certificate); ok {
+		if cert.Key != nil && bytes.Equal(cert.Key.Marshal(), want.Marshal()) {
+			if c := strings.TrimSpace(cert.KeyId); c != "" {
+				return c
+			}
+		}
+		return ""
+	}
+	if c := strings.TrimSpace(comment); c != "" && bytes.Equal(pub.Marshal(), want.Marshal()) {
+		return c
+	}
+	return ""
 }
 
 // DefaultKeyFiles returns ~/.ssh/id_* (excluding *.pub, *.cert — the latter
