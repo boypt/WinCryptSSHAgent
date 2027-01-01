@@ -42,6 +42,19 @@ const (
 	wmMouseWheel     = 0x020A
 	wmDestroy        = 0x0002
 	wmCommand        = 0x0111
+	wmVScroll        = 0x0115
+	wsVScroll        = 0x00200000
+	sbVert           = 1
+	sbLineUp         = 0
+	sbLineDown       = 1
+	sbPageUp         = 2
+	sbPageDown       = 3
+	sbThumbPosition  = 4
+	sbThumbTrack     = 5
+	sifRange         = 0x0001
+	sifPage          = 0x0002
+	sifPos           = 0x0010
+	sifTrackPos      = 0x0800
 	wmEraseBkgnd     = 0x0014
 	wmPaint          = 0x000F
 	wmSetFont        = 0x0030
@@ -74,6 +87,33 @@ type statusToolInfo struct {
 	reserved uintptr
 }
 
+type scrollInfo struct {
+	size     uint32
+	mask     uint32
+	min      int32
+	max      int32
+	page     uint32
+	pos      int32
+	trackPos int32
+}
+
+type logFontW struct {
+	height         int32
+	width          int32
+	escapement     int32
+	orientation    int32
+	weight         int32
+	italic         byte
+	underline      byte
+	strikeOut      byte
+	charSet        byte
+	outPrecision   byte
+	clipPrecision  byte
+	quality        byte
+	pitchAndFamily byte
+	faceName       [32]uint16
+}
+
 type statusPaintStruct struct {
 	hdc         windows.Handle
 	erase       int32
@@ -84,25 +124,31 @@ type statusPaintStruct struct {
 }
 
 var (
-	statusGDI32                = syscall.NewLazyDLL("gdi32.dll")
-	procStatusGetSysColorBrush = moduser32.NewProc("GetSysColorBrush")
-	procStatusSetWindowPos     = moduser32.NewProc("SetWindowPos")
-	procStatusShowWindow       = moduser32.NewProc("ShowWindow")
-	procStatusUpdateWindow     = moduser32.NewProc("UpdateWindow")
-	procStatusSetFocus         = moduser32.NewProc("SetFocus")
-	procStatusBeginPaint       = moduser32.NewProc("BeginPaint")
-	procStatusEndPaint         = moduser32.NewProc("EndPaint")
-	procStatusGetClientRect    = moduser32.NewProc("GetClientRect")
-	procStatusFillRect         = moduser32.NewProc("FillRect")
-	procStatusDrawText         = moduser32.NewProc("DrawTextW")
-	procStatusInvalidateRect   = moduser32.NewProc("InvalidateRect")
-	procStatusPostQuitMessage  = moduser32.NewProc("PostQuitMessage")
-	procStatusSetTextColor     = statusGDI32.NewProc("SetTextColor")
-	procStatusSetBkMode        = statusGDI32.NewProc("SetBkMode")
-	procStatusGetStockObject   = statusGDI32.NewProc("GetStockObject")
-	procStatusSelectObject     = statusGDI32.NewProc("SelectObject")
-	statusComctl32             = syscall.NewLazyDLL("comctl32.dll")
-	procStatusInitCommonCtrls  = statusComctl32.NewProc("InitCommonControlsEx")
+	statusGDI32                   = syscall.NewLazyDLL("gdi32.dll")
+	procStatusGetSysColorBrush    = moduser32.NewProc("GetSysColorBrush")
+	procStatusSetWindowPos        = moduser32.NewProc("SetWindowPos")
+	procStatusShowWindow          = moduser32.NewProc("ShowWindow")
+	procStatusUpdateWindow        = moduser32.NewProc("UpdateWindow")
+	procStatusSetFocus            = moduser32.NewProc("SetFocus")
+	procStatusBeginPaint          = moduser32.NewProc("BeginPaint")
+	procStatusEndPaint            = moduser32.NewProc("EndPaint")
+	procStatusGetClientRect       = moduser32.NewProc("GetClientRect")
+	procStatusFillRect            = moduser32.NewProc("FillRect")
+	procStatusDrawText            = moduser32.NewProc("DrawTextW")
+	procStatusInvalidateRect      = moduser32.NewProc("InvalidateRect")
+	procStatusPostQuitMessage     = moduser32.NewProc("PostQuitMessage")
+	procStatusCreateFontIndirectW = statusGDI32.NewProc("CreateFontIndirectW")
+	procStatusDeleteObject        = statusGDI32.NewProc("DeleteObject")
+	procGetDpiForWindow           = moduser32.NewProc("GetDpiForWindow")
+	procMulDiv                    = modkernel32.NewProc("MulDiv")
+	procSetScrollInfo             = moduser32.NewProc("SetScrollInfo")
+	procGetScrollInfo             = moduser32.NewProc("GetScrollInfo")
+	procStatusSetTextColor        = statusGDI32.NewProc("SetTextColor")
+	procStatusSetBkMode           = statusGDI32.NewProc("SetBkMode")
+	procStatusGetStockObject      = statusGDI32.NewProc("GetStockObject")
+	procStatusSelectObject        = statusGDI32.NewProc("SelectObject")
+	statusComctl32                = syscall.NewLazyDLL("comctl32.dll")
+	procStatusInitCommonCtrls     = statusComctl32.NewProc("InitCommonControlsEx")
 )
 
 const (
@@ -284,6 +330,11 @@ func ShowRowListWindow(cfg RowListWindow) error {
 		return len(rs) - 1
 	}
 	scrollOffset := 0
+	scrollPage := (windowHeight-120-rowStart)/rowHeight + 1
+	if scrollPage < 1 {
+		scrollPage = 1
+	}
+	var detailFont uintptr // smaller font for row Detail lines, set after window creation
 
 	instance, _, _ := procGetModuleHandle.Call(0)
 	background, _, _ := procStatusGetSysColorBrush.Call(colorBtnFace)
@@ -323,8 +374,8 @@ func ShowRowListWindow(cfg RowListWindow) error {
 		oldFont, _, _ := procStatusSelectObject.Call(hdc, font)
 		procStatusSetBkMode.Call(hdc, 1) // TRANSPARENT
 
-		headerX := []int{30, 360, 550}
-		headerW := []int{300, 150, 82}
+		headerX := []int{30, 350, 550}
+		headerW := []int{300, 185, 82}
 		for i, header := range cfg.Headers {
 			if i < len(headerX) && header != "" {
 				drawText(hdc, header, headerX[i], 22, headerW[i], 22, colorNeutral)
@@ -346,7 +397,13 @@ func ShowRowListWindow(cfg RowListWindow) error {
 			nameY := top + 10
 			if row.Detail != "" {
 				nameY = top + 1
-				drawText(hdc, row.Detail, 42, top+22, 300, 18, colorNeutral)
+				if detailFont != 0 {
+					procStatusSelectObject.Call(hdc, detailFont)
+				}
+				drawText(hdc, row.Detail, 42, top+20, 300, 18, colorNeutral)
+				if detailFont != 0 {
+					procStatusSelectObject.Call(hdc, font)
+				}
 			}
 			drawText(hdc, row.Name, 30, nameY, 300, 23, 0)
 			color := uintptr(colorNeutral)
@@ -356,12 +413,12 @@ func ShowRowListWindow(cfg RowListWindow) error {
 			case row.Status == "Unavailable" || strings.HasSuffix(row.Status, "Blocked"):
 				color = colorUnavailable
 			}
-			drawText(hdc, row.Status, 360, top+10, 150, 23, color)
+			drawText(hdc, row.Status, 350, top+10, 185, 23, color)
 			if i < len(rows)-1 {
-				lineTop := top + 35
-				if rowTops[i+1]-top > rowHeight {
-					lineTop = top + rowHeight + 5
-				}
+				// Uniform separator just below the row's text block; the
+				// previous +35/+49 split struck through Detail lines of
+				// rows not followed by a group break.
+				lineTop := top + 39
 				line := statusRect{
 					left:   28,
 					top:    int32(lineTop),
@@ -392,6 +449,8 @@ func ShowRowListWindow(cfg RowListWindow) error {
 	pendingChecked := false
 	hasPendingCheck := false
 	pendingScroll := 0
+	pendingScrollTo := 0
+	hasPendingScrollTo := false
 	callback := windows.NewCallback(func(hwnd, message, wParam, lParam uintptr) uintptr {
 		switch message {
 		case wmClose:
@@ -403,6 +462,26 @@ func ShowRowListWindow(cfg RowListWindow) error {
 				pendingScroll -= 3
 			} else if delta < 0 {
 				pendingScroll += 3
+			}
+			return 0
+		case wmVScroll:
+			switch wParam & 0xffff {
+			case sbLineUp:
+				pendingScroll--
+			case sbLineDown:
+				pendingScroll++
+			case sbPageUp:
+				pendingScroll -= scrollPage
+			case sbPageDown:
+				pendingScroll += scrollPage
+			case sbThumbPosition, sbThumbTrack:
+				var si scrollInfo
+				si.size = uint32(unsafe.Sizeof(si))
+				si.mask = sifTrackPos
+				if ret, _, _ := procGetScrollInfo.Call(hwnd, sbVert, uintptr(unsafe.Pointer(&si))); ret != 0 {
+					pendingScrollTo = int(si.trackPos)
+					hasPendingScrollTo = true
+				}
 			}
 			return 0
 		case wmDestroy:
@@ -453,6 +532,9 @@ func ShowRowListWindow(cfg RowListWindow) error {
 	x := (int(screenWidth) - windowWidth) / 2
 	y := (int(screenHeight) - windowHeight) / 2
 	style := uintptr(wsOverlapped | wsCaption | wsSysMenu | wsVisible)
+	if maxScrollOffset(rows) > 0 {
+		style |= wsVScroll
+	}
 	hwnd, _, createErr := pCreateWindowEx.Call(
 		0,
 		uintptr(unsafe.Pointer(classNamePtr)),
@@ -474,6 +556,46 @@ func ShowRowListWindow(cfg RowListWindow) error {
 		return fmt.Errorf("create status window: %w", createErr)
 	}
 	defer pDestroyWindow.Call(hwnd)
+
+	// Smaller font for Detail (fingerprint) lines: 7pt vs the 8pt GUI default.
+	if dpi, _, _ := procGetDpiForWindow.Call(hwnd); dpi > 0 {
+		if scaled, _, _ := procMulDiv.Call(7, dpi, 72); scaled > 0 {
+			face, _ := syscall.UTF16FromString("Segoe UI")
+			lf := logFontW{height: -int32(scaled)}
+			copy(lf.faceName[:], face)
+			detailFont, _, _ = procStatusCreateFontIndirectW.Call(uintptr(unsafe.Pointer(&lf)))
+			runtime.KeepAlive(&lf)
+		}
+	}
+	if detailFont != 0 {
+		defer procStatusDeleteObject.Call(detailFont)
+	}
+
+	updateScrollInfo := func() {
+		var si scrollInfo
+		si.size = uint32(unsafe.Sizeof(si))
+		si.mask = sifRange | sifPage | sifPos
+		if len(rows) > 0 {
+			si.max = int32(len(rows) - 1)
+		}
+		si.page = uint32(scrollPage)
+		si.pos = int32(scrollOffset)
+		procSetScrollInfo.Call(hwnd, sbVert, uintptr(unsafe.Pointer(&si)), 1)
+		runtime.KeepAlive(&si)
+	}
+	afterRefresh := func() {
+		if max := maxScrollOffset(rows); scrollOffset > max {
+			scrollOffset = max
+		}
+		if scrollOffset < 0 {
+			scrollOffset = 0
+		}
+		updateScrollInfo()
+	}
+	if maxScrollOffset(rows) > 0 {
+		updateScrollInfo()
+	}
+
 	currentTooltip, tooltipTexts := createAgentStatusTooltips(hwnd, instance, rows, computeTops(rows, 0))
 	defer func() {
 		runtime.KeepAlive(tooltipTexts)
@@ -654,8 +776,12 @@ func ShowRowListWindow(cfg RowListWindow) error {
 		}
 		pTranslateMessage.Call(uintptr(unsafe.Pointer(&message)))
 		pDispatchMessage.Call(uintptr(unsafe.Pointer(&message)))
-		if pendingScroll != 0 {
+		if hasPendingScrollTo || pendingScroll != 0 {
 			newOffset := scrollOffset + pendingScroll
+			if hasPendingScrollTo {
+				newOffset = pendingScrollTo
+				hasPendingScrollTo = false
+			}
 			pendingScroll = 0
 			if max := maxScrollOffset(rows); newOffset > max {
 				newOffset = max
@@ -667,6 +793,7 @@ func ShowRowListWindow(cfg RowListWindow) error {
 				scrollOffset = newOffset
 				repositionRowControls()
 				replaceTooltips()
+				updateScrollInfo()
 				procStatusInvalidateRect.Call(hwnd, 0, 1)
 				procStatusUpdateWindow.Call(hwnd)
 			}
@@ -693,6 +820,8 @@ func ShowRowListWindow(cfg RowListWindow) error {
 			if err := ensureRowControls(); err != nil && footerText == "" {
 				footerText = err.Error()
 			}
+			afterRefresh()
+			repositionRowControls()
 			procStatusInvalidateRect.Call(hwnd, 0, 1)
 			procStatusUpdateWindow.Call(hwnd)
 			forceForegroundWindow(hwnd)
@@ -708,6 +837,8 @@ func ShowRowListWindow(cfg RowListWindow) error {
 				if err := ensureRowControls(); err != nil && footerText == "" {
 					footerText = err.Error()
 				}
+				afterRefresh()
+				repositionRowControls()
 				procStatusInvalidateRect.Call(hwnd, 0, 1)
 				procStatusUpdateWindow.Call(hwnd)
 				forceForegroundWindow(hwnd)
