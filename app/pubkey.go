@@ -91,10 +91,13 @@ func managedKeyFingerprintDisplay(fingerprint string) string {
 		return fingerprint
 	}
 	encoded := strings.TrimPrefix(fingerprint, prefix)
-	const headLen, tailLen = 6, 7
-	if len(encoded) <= headLen+tailLen {
+	const hiddenLen = 16
+	if len(encoded) <= hiddenLen {
 		return fingerprint
 	}
+	visibleLen := len(encoded) - hiddenLen
+	headLen := (visibleLen + 1) / 2
+	tailLen := visibleLen - headLen
 	return prefix + encoded[:headLen] + " ... " + encoded[len(encoded)-tailLen:]
 }
 
