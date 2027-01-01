@@ -140,14 +140,15 @@ Touch reminders are disabled by default. Enable them with `-touch-notify` or `WC
 
 ### Key Auto-Load & Import
 
-At startup the agent auto-imports `~/.ssh/id_*` (excluding `*.pub` / `*.cert`) plus extra paths from `WCSA_KEYS` (separated by `;`). The tray menu can import a local private key with **Import Key…** or select a Windows certificate with **Add Windows Certificate Key…**.
+At startup the agent auto-imports `~/.ssh/id_*` (excluding `*.pub` / `*.cert`) plus extra paths from `WCSA_KEYS` (separated by `;`). The tray menu can import a local private key with **Import Key…**, and **Manage Keys…** lists every key the agent can offer.
 
 - Encrypted keys are tried with `WCSA_KEY_PASSPHRASE`, then the `WCSA_ASKPASS` helper (auto-load only), then a system password dialog; an entered passphrase is reused in memory for the remaining keys in the run.
 - Failures never block: decrypt failure shows a warning dialog, cancelled prompts and unreadable files are skipped with a toast.
 - `WCSA_KEYS`, `WCSA_KEY_PASSPHRASE` and `WCSA_ASKPASS` are honored only during startup auto-load and cleared from the process environment afterwards, so child processes never inherit them and manual imports always use the built-in dialog.
 - Manually imported file keys and selected Windows certificates are remembered for later starts. The registry stores file paths and SHA-256 certificate fingerprints, never private-key material.
-- `-disable-capi-autoload` or `WCSA_DISABLE_CAPI_AUTOLOAD=1` skips broad Windows Certificate Store discovery while still restoring certificates you selected manually. Automatic `~/.ssh` and `WCSA_KEYS` loading is unchanged.
-- **Clear Loaded Keys and Saved Selections…** removes local keys from memory and forgets saved file paths and certificate fingerprints. It does not delete key files or certificates. The Windows certificate-store scan resumes on the next start unless `-disable-capi-autoload` is enabled; normal `~/.ssh` and `WCSA_KEYS` loading is unchanged.
+- **Manage Keys…** shows all Windows certificates (including blocked and EKU-ineligible ones), keyring keys, and upstream keys. Unchecking a key blocks it immediately and across restarts: blocked certificates are not loaded, and blocked keys from any source are neither listed nor used for signing. With `-disable-capi-autoload`, checking a certificate instead remembers it in the restore selection. **Copy Public Keys** copies the checked keys' public lines; **Add Windows Certificate…** opens the system certificate picker.
+- `-disable-capi-autoload` or `WCSA_DISABLE_CAPI_AUTOLOAD=1` skips broad Windows Certificate Store discovery while still restoring certificates enabled in **Manage Keys…**. Automatic `~/.ssh` and `WCSA_KEYS` loading is unchanged.
+- **Clear Loaded Keys and Saved Selections…** removes local keys from memory and forgets saved file paths and certificate fingerprints. It does not delete key files or certificates, and it does not clear **Manage Keys…** blacklists. The Windows certificate-store scan resumes on the next start unless `-disable-capi-autoload` is enabled; normal `~/.ssh` and `WCSA_KEYS` loading is unchanged.
 - PuTTY `.ppk` files are not supported — convert them with PuTTYgen to OpenSSH format first.
 
 ### Debug log
@@ -179,7 +180,7 @@ At startup the agent auto-imports `~/.ssh/id_*` (excluding `*.pub` / `*.cert`) p
 | `WCSA_KEYS` | Extra private-key files to auto-load, separated by `;` on Windows; cleared from the environment after auto-load. |
 | `WCSA_KEY_PASSPHRASE` | Single passphrase tried for all encrypted keys during auto-load (memory only, never logged); cleared from the environment after auto-load. |
 | `WCSA_CHECKSVR=1` | Before CAPI signing, warn if the Smart Card service is stopped and offer to start it. |
-| `WCSA_DISABLE_CAPI_AUTOLOAD=1` | Skip automatic Windows Certificate Store discovery; manually selected certificates are still restored. |
+| `WCSA_DISABLE_CAPI_AUTOLOAD=1` | Skip automatic Windows Certificate Store discovery; certificates enabled in **Manage Keys…** are still restored. |
 | `WCSA_TOUCH_NOTIFY=1` | Enable a delayed touch reminder for CAPI signing operations that take longer than 1.5 seconds. |
 | `WCSA_DISABLE_AUTH_NOTIFY=1` | Suppress successful-signing notifications; other notification types remain enabled. |
 | `WCSA_ASKPASS` | Helper program run to obtain a key passphrase during startup auto-load only; the helper inherits the agent's environment, and the variable is cleared after auto-load together with `WCSA_KEYS`/`WCSA_KEY_PASSPHRASE` so later manual imports use the built-in dialog. Modeled on OpenSSH `ssh-add`'s `SSH_ASKPASS`, but intentionally scoped to startup: its main purpose is non-interactive passphrase acquisition when the agent auto-imports keys at launch. |
@@ -194,7 +195,7 @@ Run `WinCryptSSHAgent.exe -h` for the full list.
 | `-i` | Install the Hyper-V guest communication service (requires elevation). |
 | `-confirm` | Force Manual Confirm (same as `WCSA_CONFIRM=1`). |
 | `-disable-capi` | Serve only the in-memory keyring, skip the Windows Certificate Store. |
-| `-disable-capi-autoload` | Skip automatic Windows Certificate Store discovery; restore only certificates selected with **Add Windows Certificate Key…**. Also enabled by `WCSA_DISABLE_CAPI_AUTOLOAD=1`. |
+| `-disable-capi-autoload` | Skip automatic Windows Certificate Store discovery; restore only certificates enabled in **Manage Keys…**. Also enabled by `WCSA_DISABLE_CAPI_AUTOLOAD=1`. |
 | `-touch-notify` | Show a delayed reminder during CAPI signing operations taking longer than 1.5 seconds. Off by default; also enabled by `WCSA_TOUCH_NOTIFY=1`. |
 | `-disable-auth-notify` | Suppress successful-signing notifications; also enabled by `WCSA_DISABLE_AUTH_NOTIFY=1`. An explicit flag value overrides the environment default. |
 | `-disable-pin-cache` | Clear the smart-card PIN cache after each operation. |
@@ -207,6 +208,8 @@ Run `WinCryptSSHAgent.exe -h` for the full list.
 | `HKCU\Software\WinCryptSSHAgent` → DWORD `ConfirmRequired` | Persisted confirm mode (`0` = Auto, `1` = Manual; absent = Auto). Written on every toggle, `-confirm`, or `WCSA_CONFIRM=1`. |
 | `HKCU\Software\WinCryptSSHAgent` → multi-string `SavedKeyFiles` | Paths of manually imported private-key files to restore at startup; private-key contents are not stored. |
 | `HKCU\Software\WinCryptSSHAgent` → multi-string `SavedCAPIKeyFingerprints` | SHA-256 fingerprints of manually selected Windows certificates to restore at startup. |
+| `HKCU\Software\WinCryptSSHAgent` → multi-string `BlockedCAPIKeyFingerprints` | SHA-256 fingerprints of certificates blocked in **Manage Keys…**; they are not loaded. |
+| `HKCU\Software\WinCryptSSHAgent` → multi-string `BlockedKeyFingerprints` | SHA-256 fingerprints (of the SSH wire encoding) of public keys blocked in **Manage Keys…**, applied across all sources. |
 | `HKCU\Software\WinCryptSSHAgent` → string `UpstreamPipe` | Optional upstream named pipe. An empty value restores automatic fallback to `\\.\pipe\openssh-ssh-agent` only when WinCryptSSHAgent cannot listen on it. |
 | `HKCU\Environment` → `SSH_AUTH_SOCK`, `VANDYKE_SSH_AUTH_SOCK` | Current-user endpoints saved from **Agent Status → WinCrypt Pipe → Setup**. New processes inherit them after the environment-change notification; restart already-open terminals and clients. |
 | `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Virtualization\GuestCommunicationServices\<service-GUID>` | Hyper-V guest service registration written by `-i` (requires admin). |
