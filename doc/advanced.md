@@ -49,12 +49,12 @@ Confirm, which reviews each request in a Yes/No dialog.
 
 ## Touch notifications
 
-Touch reminders are disabled by default. Enable them with `-touch-notify`
+Touch notifications are disabled by default. Enable them with `-touch-notify`
 or `WCSA_TOUCH_NOTIFY=1`. For CAPI signing operations that last longer
-than 1.5 seconds, the agent shows a **Touch Security Key** reminder;
+than 1.5 seconds, the agent shows a **Touch Security Key** notification;
 faster operations cancel it. Windows does not tell the agent whether a
 provider is specifically waiting for a physical touch, so this is a
-reminder for a possibly waiting security key, not a direct provider
+notification for a possibly waiting security key, not a direct provider
 status.
 
 ## Debug log
@@ -74,7 +74,7 @@ status.
 | `WCSA_KEY_PASSPHRASE` | Single passphrase tried for all encrypted keys during auto-load (memory only, never logged); cleared from the environment after auto-load. |
 | `WCSA_CHECKSVR=1` | Before CAPI signing, warn if the Smart Card service is stopped and offer to start it. |
 | `WCSA_DISABLE_CAPI_AUTOLOAD=1` | Skip automatic Windows Certificate Store discovery; certificates enabled in **Key Manager** are still restored. |
-| `WCSA_TOUCH_NOTIFY=1` | Enable a delayed touch reminder for CAPI signing operations that take longer than 1.5 seconds. |
+| `WCSA_TOUCH_NOTIFY=1` | Enable a delayed touch notification for CAPI signing operations that take longer than 1.5 seconds. |
 | `WCSA_DISABLE_AUTH_NOTIFY=1` | Suppress successful-signing notifications; other notification types remain enabled. |
 | `WCSA_ASKPASS` | Helper program run to obtain a key passphrase during startup auto-load only; the helper inherits the agent's environment, and the variable is cleared after auto-load together with `WCSA_KEYS`/`WCSA_KEY_PASSPHRASE` so later manual imports use the built-in dialog. Modeled on OpenSSH `ssh-add`'s `SSH_ASKPASS`, but intentionally scoped to startup: its main purpose is non-interactive passphrase acquisition when the agent auto-imports keys at launch. |
 | `SSH_AUTH_SOCK`, `VANDYKE_SSH_AUTH_SOCK` | Windows OpenSSH and SecureCRT client endpoints. **Agent Status → WinCrypt Pipe → Setup** saves both for the current Windows user. |
@@ -89,7 +89,7 @@ Run `WinCryptSSHAgent.exe -h` for the full list.
 | `-confirm` | Force Manual Confirm (same as `WCSA_CONFIRM=1`). |
 | `-disable-capi` | Serve only the in-memory keyring, skip the Windows Certificate Store. |
 | `-disable-capi-autoload` | Skip automatic Windows Certificate Store discovery; restore only certificates enabled in **Key Manager**. Also enabled by `WCSA_DISABLE_CAPI_AUTOLOAD=1`. |
-| `-touch-notify` | Show a delayed reminder during CAPI signing operations taking longer than 1.5 seconds. Off by default; also enabled by `WCSA_TOUCH_NOTIFY=1`. |
+| `-touch-notify` | Show a delayed touch notification during CAPI signing operations taking longer than 1.5 seconds. Off by default; also enabled by `WCSA_TOUCH_NOTIFY=1`. |
 | `-disable-auth-notify` | Suppress successful-signing notifications; also enabled by `WCSA_DISABLE_AUTH_NOTIFY=1`. An explicit flag value overrides the environment default. |
 | `-disable-pin-cache` | Clear the smart-card PIN cache after each operation. |
 | `-smart-card-logon-only` | Ignore Windows Certificate Store certificates that do not have both Client Authentication and Smart Card Logon EKUs. This only filters certificate-store keys; SSH private keys imported from files are unaffected. Useful when the store contains many certificates that are not used for smart-card logon. |

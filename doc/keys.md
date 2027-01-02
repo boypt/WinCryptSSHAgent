@@ -35,7 +35,7 @@ work without installing a driver.
   in OpenSSH-certificate form.
 * **PIN / touch:** handled by Windows and the card provider.
   `-disable-pin-cache` clears the smart-card PIN cache after each
-  operation; `-touch-notify` shows a reminder during slow signing.
+  operation; `-touch-notify` shows a delayed touch notification during slow signing.
 
 ## In-memory keys (`Memory`)
 

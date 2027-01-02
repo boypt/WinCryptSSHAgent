@@ -66,7 +66,7 @@ var (
 	disablePINCache         = flag.Bool("disable-pin-cache", false, "Clear the Smart Card PIN Cache after each operation")
 	confirmRequired         = flag.Bool("confirm", false, "Require user confirmation before signing (or set WCSA_CONFIRM=1)")
 	smartCardLogonOnly      = flag.Bool("smart-card-logon-only", false, "Only advertise Windows certificates with Client Authentication and Smart Card Logon EKUs")
-	touchNotify             = flag.Bool("touch-notify", false, "Show a delayed security-key touch reminder during slow CAPI signing")
+	touchNotify             = flag.Bool("touch-notify", false, "Show a delayed security-key touch notification during slow CAPI signing")
 	disableAuthNotification = flag.Bool("disable-auth-notify", false, "Suppress successful-signing notifications")
 )
 

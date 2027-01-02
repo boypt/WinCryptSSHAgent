@@ -14,7 +14,7 @@
 
 ### Features
 
-- A tray **Settings** dialog covers the runtime switches (certificate store use/discovery, smart-card logon filter, PIN cache, signing confirmation, touch/auth notifications, Smart Card service warning, debug log), persisted across restarts with flag > environment > saved > default precedence. The signing-confirmation toggle moves here from **Agent Status**; confirmation, touch reminder, auth notification, PIN cache, and service warning apply immediately, the rest on restart.
+- A tray **Settings** dialog covers the runtime switches (certificate store use/discovery, smart-card logon filter, PIN cache, signing confirmation, touch/auth notifications, Smart Card service warning, debug log), persisted across restarts with flag > environment > saved > default precedence. The signing-confirmation toggle moves here from **Agent Status**; confirmation, touch and successful-signing notifications, PIN cache, and service warning apply immediately, the rest on restart.
 - **Agent Status** now shows the actual client-facing endpoint of each transport (named pipe, Unix socket, TCP, shared memory, Hyper-V).
 - Imported private keys are identified by their key comment instead of the file name.
 
@@ -29,7 +29,7 @@
 
 - `-smart-card-logon-only` offers only Windows certificates carrying both Client Authentication and Smart Card Logon EKUs; use it when the store holds many certificates not used for smart-card logon. File-imported SSH keys are unaffected.
 - Individual Windows certificates can be selected in the tray and are restored at startup; loaded and saved key selections can be cleared again.
-- Optional security-key touch reminders (`-touch-notify` / `WCSA_TOUCH_NOTIFY=1`) for CAPI signing operations taking longer than 1.5 seconds.
+- Optional delayed security-key touch notifications (`-touch-notify` / `WCSA_TOUCH_NOTIFY=1`) for CAPI signing operations taking longer than 1.5 seconds.
 - Successful-signing notifications can be suppressed with `-disable-auth-notify` / `WCSA_DISABLE_AUTH_NOTIFY=1`; other notifications remain.
 
 ## v1.3.1

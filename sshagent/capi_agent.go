@@ -463,7 +463,7 @@ func (s *CAPIAgent) signed(comment, source string) {
 	utils.NotifyAuth(title, msg)
 }
 
-// SetTouchNotification updates the touch-reminder toggle at runtime;
+// SetTouchNotification updates the touch-notification toggle at runtime;
 // SignWithSource reads TouchNotification under s.mu.
 func (s *CAPIAgent) SetTouchNotification(enabled bool) {
 	s.mu.Lock()
@@ -573,7 +573,7 @@ func signWithTouchNotification(enabled bool, comment string, sign func() (*ssh.S
 	return sign()
 }
 
-// notifyTouchPrompt shows a delayed reminder for slow CAPI signatures. Windows
+// notifyTouchPrompt shows a delayed touch notification for slow CAPI signatures. Windows
 // does not report whether a provider is specifically waiting for physical touch.
 func notifyTouchPrompt(comment string) func() {
 	done := make(chan struct{})
