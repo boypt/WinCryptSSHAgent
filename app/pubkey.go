@@ -18,11 +18,20 @@ const (
 	keysAddButtonID       = 9000
 	keysCopyButtonID      = 9001
 	keysRemoveAllButtonID = 9003
+	keysDownloadSKButtonID = 9004
 )
 
 type PubKeyView struct {
 	ag         agent.Agent
 	windowOpen atomic.Bool
+
+	// OnSecurityKeyDownload starts the FIDO download flow (wired by main:
+	// it needs the system-agent toggle and upstream state). It returns the
+	// footer message to show. Nil disables the button.
+	OnSecurityKeyDownload func() string
+	// SecurityKeyPoll advances an in-progress download; it returns a footer
+	// message and whether the key list changed.
+	SecurityKeyPoll func() (msg string, changed bool)
 }
 
 func (s *PubKeyView) Run(ctx context.Context, handler func(conn io.ReadWriteCloser)) error {
@@ -158,6 +167,16 @@ func (s *PubKeyView) showKeysWindow() {
 
 	onSetup := func(id int) ([]utils.AgentStatusRow, string) {
 		switch id {
+		case keysDownloadSKButtonID:
+			if s.OnSecurityKeyDownload == nil {
+				return toRows(current), ""
+			}
+			msg := s.OnSecurityKeyDownload()
+			rows, refreshMsg := refresh()
+			if msg == "" {
+				msg = refreshMsg
+			}
+			return rows, msg
 		case keysAddButtonID:
 			generation := sshagent.SavedKeyGeneration()
 			path, ok := utils.OpenFileDialog("Import Private Key")
@@ -222,6 +241,7 @@ func (s *PubKeyView) showKeysWindow() {
 
 	buttons := []utils.RowWindowButton{
 		{ID: keysAddButtonID, Label: "Add Key", Width: 90},
+		{ID: keysDownloadSKButtonID, Label: "Download Security Key", Width: 170},
 		{ID: keysRemoveAllButtonID, Label: "Remove All", Width: 110},
 		{ID: keysCopyButtonID, Label: "Copy Pubkeys", Width: 130},
 	}
@@ -234,6 +254,20 @@ func (s *PubKeyView) showKeysWindow() {
 		Buttons: buttons,
 		OnSetup: onSetup,
 		OnCheck: onCheck,
+		OnTimer: func() ([]utils.AgentStatusRow, string, bool) {
+			if s.SecurityKeyPoll == nil {
+				return nil, "", false
+			}
+			msg, changed := s.SecurityKeyPoll()
+			if !changed {
+				return nil, "", false
+			}
+			rows, refreshMsg := refresh()
+			if msg == "" {
+				msg = refreshMsg
+			}
+			return rows, msg, true
+		},
 	})
 	if err != nil {
 		var b strings.Builder

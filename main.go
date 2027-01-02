@@ -42,6 +42,10 @@ var (
 var (
 	upstreamAgent = sshagent.NewMultiUpstreamAgent(app.COMPAT_NAMED_PIPE)
 	namedPipeApp  = &app.NamedPipe{Upstream: upstreamAgent}
+	pubkeyApp     = &app.PubKeyView{
+		OnSecurityKeyDownload: startSKDownloadFlow,
+		SecurityKeyPoll:       pollSKDownloadFlow,
+	}
 	wslApp        = new(app.WSL)
 	vsockApp      = new(app.VSock)
 	cygwinApp     = new(app.Cygwin)
@@ -50,7 +54,7 @@ var (
 )
 
 var applications = []app.Application{
-	new(app.PubKeyView),
+	pubkeyApp,
 	wslApp,
 	vsockApp,
 	cygwinApp,
