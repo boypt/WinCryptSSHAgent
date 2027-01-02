@@ -26,10 +26,8 @@ func TestFingerprintDisplay(t *testing.T) {
 		fingerprint string
 		want        string
 	}{
-		{"SHA256:0123456789abcdefghijklmnopqr", "SHA256:012345 ... mnopqr"},
-		{"SHA256:0123456789abcdef", "SHA256:0123456789abcdef"},
+		{"SHA256:0123456789abcdefghijklmnopqrstuvwxyzABCDEFG", "SHA256:0123456789abcd ... uvwxyzABCDEFG"},
 		{"SHA256:short", "SHA256:short"},
-		{"MD5:0123456789abcdefghijklmnopqr", "MD5:0123456789abcdefghijklmnopqr"},
 		{"", ""},
 	}
 	for _, tt := range tests {

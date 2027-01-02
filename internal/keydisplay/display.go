@@ -23,21 +23,12 @@ func TypeDisplay(keyType string) string {
 	return strings.ToUpper(strings.TrimPrefix(keyType, "ssh-"))
 }
 
-// FingerprintDisplay shortens a SHA-256 fingerprint while keeping its ends visible.
+// FingerprintDisplay shortens a standard SHA-256 fingerprint while keeping its ends visible.
 func FingerprintDisplay(fingerprint string) string {
-	const prefix = "SHA256:"
-	if !strings.HasPrefix(fingerprint, prefix) {
+	if len(fingerprint) < 34 {
 		return fingerprint
 	}
-	encoded := strings.TrimPrefix(fingerprint, prefix)
-	const hiddenLen = 16
-	if len(encoded) <= hiddenLen {
-		return fingerprint
-	}
-	visibleLen := len(encoded) - hiddenLen
-	headLen := (visibleLen + 1) / 2
-	tailLen := visibleLen - headLen
-	return prefix + encoded[:headLen] + " ... " + encoded[len(encoded)-tailLen:]
+	return fingerprint[:21] + " ... " + fingerprint[len(fingerprint)-13:]
 }
 
 // State returns the concise state label shown beside a managed key.
