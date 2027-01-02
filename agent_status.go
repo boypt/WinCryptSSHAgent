@@ -3,10 +3,13 @@ package main
 import (
 	"fmt"
 	"log"
+	"strings"
+	"time"
 
 	"github.com/buptczq/WinCryptSSHAgent/app"
 	"github.com/buptczq/WinCryptSSHAgent/internal/upstreamconfig"
 	"github.com/buptczq/WinCryptSSHAgent/utils"
+	"golang.org/x/crypto/ssh"
 )
 
 // Status rows reuse app.AppId for actions backed by registered app setup handlers.
@@ -15,6 +18,7 @@ const (
 	statusSetupCustomUpstream = 1001
 	statusSetupOpenSSHPipe    = 1002
 	statusCopyOpenSSHConfig   = 1003
+	statusDownloadSKKeys      = 1004
 )
 
 type statusWindowResult struct {
@@ -26,6 +30,17 @@ type agentStatus struct {
 	menu       *Menu
 	results    chan statusWindowResult
 	windowOpen bool
+
+	// skFlow tracks an in-progress elevated security-key download; it is
+	// only touched on the window loop thread (setup/timer callbacks).
+	skFlow *skFlowState
+}
+
+type skFlowState struct {
+	deadline  time.Time
+	startedAt time.Time
+	before    []string
+	attempted map[string]bool
 }
 
 func newAgentStatus(menu *Menu) *agentStatus {
@@ -57,7 +72,7 @@ func (s *agentStatus) rows() []utils.AgentStatusRow {
 		customHelp += "\n\nConfigured:\n" + upstreamconfig.FormatPipeList(pipes)
 	}
 
-	return []utils.AgentStatusRow{
+	rows := []utils.AgentStatusRow{
 		{
 			Name:     "WinCrypt Pipe",
 			Status:   namedPipeApp.EndpointStatus(app.NAMED_PIPE),
@@ -117,6 +132,38 @@ func (s *agentStatus) rows() []utils.AgentStatusRow {
 			GroupBreak: true,
 		},
 	}
+
+	// The Security Key row exists only while the system OpenSSH agent is
+	// used: downloading/loading sk keys is meaningless without it.
+	if upstreamAgent.SystemEnabled() {
+		rows = append(rows, s.securityKeyRow())
+	}
+	return rows
+}
+
+func (s *agentStatus) securityKeyRow() utils.AgentStatusRow {
+	skKeys := upstreamAgent.SKKeys()
+	files, _ := utils.ListSKHandleFiles()
+
+	status := "No key downloaded"
+	switch {
+	case s.skFlow != nil:
+		status = "Downloading…"
+	case len(skKeys) > 0:
+		status = "Loaded"
+	case len(files) > 0:
+		status = "Not loaded"
+	}
+
+	// The keys themselves are listed in Key Manager; this row is only the
+	// download affordance and its state.
+	return utils.AgentStatusRow{
+		Name:       "Security Key (Yubikey USB)",
+		Status:     status,
+		SetupID:    statusDownloadSKKeys,
+		SetupLabel: "Download",
+		HelpText:   "FIDO security key (sk) support via the system OpenSSH agent. Download fetches resident keys from the plugged-in key into ~/.ssh (elevated window: PIN + touch) and loads them into the system agent, so every OpenSSH client can sign with them through WinCrypt. Downloaded handle files are reloaded automatically on later starts; the keys themselves are listed in Key Manager.",
+	}
 }
 
 func (s *agentStatus) appSetupID(id app.AppId) int {
@@ -126,18 +173,40 @@ func (s *agentStatus) appSetupID(id app.AppId) int {
 	return int(id)
 }
 
-func (s *agentStatus) setup(id int) []utils.AgentStatusRow {
+func (s *agentStatus) setup(id int) ([]utils.AgentStatusRow, string) {
 	switch id {
 	case statusSetupCustomUpstream:
 		s.setupCustomUpstream()
 	case statusCopyOpenSSHConfig:
 		s.setupOpenSSHPipe()
+	case statusDownloadSKKeys:
+		return s.startSKDownload()
 	default:
 		if handler := s.menu.SetupHandler(app.AppId(id)); handler != nil {
 			handler()
 		}
 	}
-	return s.rows()
+	return s.rows(), ""
+}
+
+// enableSystemAgent drops our compatibility listener, resets the ssh-agent
+// service to its Windows-default (manual) start type via one elevation, and
+// turns the system upstream on.
+func (s *agentStatus) enableSystemAgent() error {
+	namedPipeApp.StopCompatListener()
+	upstreamAgent.SetOwnedPipes(namedPipeApp.OwnedPipes())
+	if err := utils.EnsureOpenSSHServiceElevated(); err != nil {
+		return err
+	}
+	upstreamAgent.SetSystemEnabled(true)
+	if err := s.saveUpstreamConfig(); err != nil {
+		upstreamAgent.SetSystemEnabled(false)
+		return err
+	}
+	go func() {
+		_, _ = utils.LoadAllSKHandleFiles()
+	}()
+	return nil
 }
 
 // onCheck handles the OpenSSH Pipe row's "System" checkbox: enabling points
@@ -150,15 +219,8 @@ func (s *agentStatus) onCheck(id int, checked bool) ([]utils.AgentStatusRow, str
 		return s.rows(), ""
 	}
 	if checked {
-		namedPipeApp.StopCompatListener()
-		upstreamAgent.SetOwnedPipes(namedPipeApp.OwnedPipes())
-		if err := utils.EnsureOpenSSHServiceElevated(); err != nil {
+		if err := s.enableSystemAgent(); err != nil {
 			return s.rows(), "Could not start the system OpenSSH agent: " + err.Error()
-		}
-		upstreamAgent.SetSystemEnabled(true)
-		if err := s.saveUpstreamConfig(); err != nil {
-			upstreamAgent.SetSystemEnabled(false)
-			return s.rows(), "Save failed: " + err.Error()
 		}
 		upstreamAgent.Probe()
 		return s.rows(), "System OpenSSH agent enabled (default manual start). Its identities, including FIDO security keys via ssh-sk-helper, are used as the system upstream."
@@ -211,6 +273,142 @@ func (s *agentStatus) setupCustomUpstream() {
 	}
 }
 
+// startSKDownload begins the security-key download flow: load any handle
+// files already on disk but not yet in the system agent, otherwise open the
+// elevated download window and let onTimer watch for the result.
+func (s *agentStatus) startSKDownload() ([]utils.AgentStatusRow, string) {
+	if s.skFlow != nil {
+		return s.rows(), "Security key download already in progress — finish it in the elevated window."
+	}
+	if !upstreamAgent.SystemEnabled() {
+		if err := s.enableSystemAgent(); err != nil {
+			return s.rows(), "Could not enable the system OpenSSH agent: " + err.Error()
+		}
+	}
+	upstreamAgent.Probe()
+	if !upstreamAgent.SystemAvailable() {
+		return s.rows(), "System OpenSSH agent is not available yet — tick Use System first."
+	}
+
+	files, _ := utils.ListSKHandleFiles()
+	loaded := make(map[string]struct{})
+	for _, k := range upstreamAgent.SKKeys() {
+		if pub, err := ssh.ParsePublicKey(k.Blob); err == nil {
+			loaded[ssh.FingerprintSHA256(pub)] = struct{}{}
+		}
+	}
+	var unloaded, loadedFiles []utils.SKHandleFile
+	for _, f := range files {
+		line, err := utils.ReadSKPublicKey(f.Path)
+		if err != nil {
+			continue
+		}
+		pub, _, _, _, err := ssh.ParseAuthorizedKey([]byte(line))
+		if err != nil {
+			continue
+		}
+		if _, ok := loaded[ssh.FingerprintSHA256(pub)]; ok {
+			loadedFiles = append(loadedFiles, f)
+		} else {
+			unloaded = append(unloaded, f)
+		}
+	}
+	if len(unloaded) > 0 {
+		for _, f := range unloaded {
+			if err := utils.LoadSKHandleFile(f.Path); err != nil {
+				return s.rows(), "Could not load downloaded key file: " + err.Error()
+			}
+		}
+		return s.finishSKDownload(unloaded)
+	}
+	if len(loadedFiles) > 0 {
+		// Already downloaded and loaded: finish immediately instead of
+		// re-downloading the same-named file.
+		return s.finishSKDownload(loadedFiles)
+	}
+
+	if err := utils.LaunchSKDownloadElevated(); err != nil {
+		return s.rows(), "Could not open the elevated download window: " + err.Error()
+	}
+	s.skFlow = &skFlowState{
+		deadline:  time.Now().Add(120 * time.Second),
+		startedAt: time.Now(),
+		before:    utils.SKHandleFileNames(files),
+		attempted: make(map[string]bool),
+	}
+	return s.rows(), "Waiting for security key download… enter the PIN and touch the key in the elevated window."
+}
+
+// finishSKDownload verifies the loaded keys reached the system agent and
+// offers their public keys for authorized_keys.
+func (s *agentStatus) finishSKDownload(files []utils.SKHandleFile) ([]utils.AgentStatusRow, string) {
+	upstreamAgent.Probe()
+	if len(upstreamAgent.SKKeys()) == 0 {
+		return s.rows(), "Key file downloaded but the system agent did not load it — try Download Keys again."
+	}
+	var lines []string
+	for _, f := range files {
+		if line, err := utils.ReadSKPublicKey(f.Path); err == nil && line != "" {
+			lines = append(lines, line)
+		}
+	}
+	if len(lines) > 0 {
+		publine := strings.Join(lines, "\n")
+		if utils.MessageBoxForeground(
+			"Security Key Downloaded",
+			"Loaded into the system agent:\n\n"+publine+"\n\nClick OK to copy the public key for authorized_keys.",
+			utils.MB_OK|utils.MB_ICONINFORMATION,
+		) == utils.IDOK {
+			_ = utils.SetClipBoard(publine)
+		}
+	}
+	return s.rows(), "Security key loaded. Signings will prompt for touch on the key itself."
+}
+
+// onTimer drives the download state machine from the window loop: poll for
+// the downloaded handle file, load it, and finish.
+func (s *agentStatus) onTimer() ([]utils.AgentStatusRow, string, bool) {
+	if s.skFlow == nil {
+		return nil, "", false
+	}
+	files, err := utils.ListSKHandleFiles()
+	if err == nil {
+		beforeSet := make(map[string]struct{}, len(s.skFlow.before))
+		for _, n := range s.skFlow.before {
+			beforeSet[n] = struct{}{}
+		}
+		var fresh []utils.SKHandleFile
+		for _, f := range files {
+			if s.skFlow.attempted[f.Name] {
+				continue
+			}
+			// Fresh = newly appeared, or rewritten by this download run
+			// (ssh-keygen -K overwrites the same deterministic filename).
+			_, existed := beforeSet[f.Name]
+			if !existed || f.ModTime.After(s.skFlow.startedAt.Add(-2*time.Second)) {
+				s.skFlow.attempted[f.Name] = true
+				fresh = append(fresh, f)
+			}
+		}
+		if len(fresh) > 0 {
+			for _, f := range fresh {
+				if err := utils.LoadSKHandleFile(f.Path); err != nil {
+					s.skFlow = nil
+					return s.rows(), "Downloaded key could not be loaded: " + err.Error(), true
+				}
+			}
+			s.skFlow = nil
+			rows, msg := s.finishSKDownload(fresh)
+			return rows, msg, true
+		}
+	}
+	if time.Now().After(s.skFlow.deadline) {
+		s.skFlow = nil
+		return s.rows(), "Security key download timed out — check the elevated window (UAC declined, wrong PIN, or key not plugged in?) and try again.", true
+	}
+	return nil, "", false
+}
+
 func (s *agentStatus) setupOpenSSHPipe() {
 	const sshConfig = `Host example.com
     IdentityAgent "//./pipe/wincrypt-ssh-agent"
@@ -255,10 +453,9 @@ func (s *agentStatus) show() {
 			Buttons: []utils.RowWindowButton{
 				{ID: statusCopyOpenSSHConfig, Label: "Copy OpenSSH Config", Width: 170},
 			},
-			OnSetup: func(id int) ([]utils.AgentStatusRow, string) {
-				return s.setup(id), ""
-			},
+			OnSetup: s.setup,
 			OnCheck: s.onCheck,
+			OnTimer: s.onTimer,
 		})
 		s.results <- statusWindowResult{rows: rows, err: err}
 	}()

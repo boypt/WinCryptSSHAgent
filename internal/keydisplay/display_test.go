@@ -14,6 +14,9 @@ func TestTypeDisplay(t *testing.T) {
 		{"ssh-ed25519", "ED25519"},
 		{"ssh-rsa", "RSA"},
 		{"ecdsa-sha2-nistp256", "ECDSA-SHA2-NISTP256"},
+		{"sk-ssh-ed25519@openssh.com", "ED25519-SK"},
+		{"sk-ecdsa-sha2-nistp256@openssh.com", "ECDSA-SK"},
+		{"sk-ssh-ed25519-cert-v01@openssh.com", "ED25519-SK-CERT"},
 		{"", ""},
 	}
 	for _, tt := range tests {

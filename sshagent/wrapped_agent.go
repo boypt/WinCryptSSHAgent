@@ -183,7 +183,7 @@ type ManagedKey struct {
 	CertFingerprint   [sha256.Size]byte
 	PubkeyFingerprint [sha256.Size]byte
 	Comment           string
-	Source            string // "Windows Cert", "Memory", "Upstream", "Hyper-V Host", or "Registry"
+	Source            string // "Windows Cert", "Memory", "Upstream", "Security Key (Yubikey USB)", "Hyper-V Host", or "Registry"
 	Type              string
 	Fingerprint       string // SSH SHA256 fingerprint
 	PubKeyLine        string // authorized_keys line
@@ -294,15 +294,28 @@ func (a *WrappedAgent) ManagedKeys() ([]ManagedKey, error) {
 
 	if a.upstream != nil {
 		if keys, err := a.upstream.List(); err == nil {
+			// Security-key identities form their own group after the plain
+			// upstream keys so Key Manager shows them under their own
+			// source label instead of interleaved with other upstreams.
+			var skRows []ManagedKey
 			for _, k := range keys {
 				if _, dup := seenPub[string(k.Blob)]; dup {
 					continue
 				}
-				if row, ok := managedKeyFromAgentKey(k, "Upstream", blockedPub); ok {
-					rows = append(rows, row)
+				source := "Upstream"
+				if pub, err := ssh.ParsePublicKey(k.Blob); err == nil && strings.HasPrefix(pub.Type(), "sk-") {
+					source = "Security Key (Yubikey USB)"
+				}
+				if row, ok := managedKeyFromAgentKey(k, source, blockedPub); ok {
+					if source == "Upstream" {
+						rows = append(rows, row)
+					} else {
+						skRows = append(skRows, row)
+					}
 					seenPub[string(k.Blob)] = struct{}{}
 				}
 			}
+			rows = append(rows, skRows...)
 		}
 	}
 

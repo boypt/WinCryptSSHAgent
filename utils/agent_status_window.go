@@ -19,6 +19,7 @@ type AgentStatusRow struct {
 	Detail     string
 	HelpText   string
 	SetupID    int
+	SetupLabel string // optional Setup button label; empty means "Setup"
 	CheckBox   bool
 	CheckLabel string
 	Checked    bool
@@ -94,6 +95,7 @@ const (
 	wmKeyDown        = 0x0100
 	vkEscape         = 0x1B
 	wmMouseWheel     = 0x020A
+	wmTimer          = 0x0113
 	wmDestroy        = 0x0002
 	wmCommand        = 0x0111
 	wmVScroll        = 0x0115
@@ -195,6 +197,7 @@ var (
 	procStatusFillRect            = moduser32.NewProc("FillRect")
 	procStatusDrawText            = moduser32.NewProc("DrawTextW")
 	procStatusInvalidateRect      = moduser32.NewProc("InvalidateRect")
+	procStatusSetTimer            = moduser32.NewProc("SetTimer")
 	procStatusPostQuitMessage     = moduser32.NewProc("PostQuitMessage")
 	procStatusCreateFontIndirectW = statusGDI32.NewProc("CreateFontIndirectW")
 	procStatusDeleteObject        = statusGDI32.NewProc("DeleteObject")
@@ -311,6 +314,9 @@ type RowListWindow struct {
 	Buttons []RowWindowButton
 	OnSetup func(id int) ([]AgentStatusRow, string)
 	OnCheck func(id int, checked bool) ([]AgentStatusRow, string)
+	// OnTimer, when set, fires every 500ms on the window loop thread; it
+	// returns refreshed rows, a footer message, and whether anything changed.
+	OnTimer func() ([]AgentStatusRow, string, bool)
 }
 
 // ShowRowListWindow displays a native Win32 row-list window. It uses only
@@ -573,10 +579,14 @@ func ShowRowListWindow(cfg RowListWindow) error {
 	pendingScroll := 0
 	pendingScrollTo := 0
 	hasPendingScrollTo := false
+	pendingTimer := false
 	callback := windows.NewCallback(func(hwnd, message, wParam, lParam uintptr) uintptr {
 		switch message {
 		case wmClose:
 			pDestroyWindow.Call(hwnd)
+			return 0
+		case wmTimer:
+			pendingTimer = true
 			return 0
 		case wmMouseWheel:
 			delta := int16(wParam >> 16)
@@ -875,7 +885,11 @@ func ShowRowListWindow(cfg RowListWindow) error {
 				controlID := uintptr(100 + i)
 				setupControlIDs[controlID] = row.SetupID
 				if _, ok := setupButtons[i]; !ok {
-					if err := createButton("Setup", 550, tops[i]+6, 82, 28, controlID, i); err != nil {
+					label := row.SetupLabel
+					if label == "" {
+						label = "Setup"
+					}
+					if err := createButton(label, 550, tops[i]+6, 82, 28, controlID, i); err != nil {
 						return fmt.Errorf("create %s setup button: %w", row.Name, err)
 					}
 				}
@@ -917,6 +931,9 @@ func ShowRowListWindow(cfg RowListWindow) error {
 	procStatusUpdateWindow.Call(hwnd)
 	procStatusSetFocus.Call(hwnd)
 	forceForegroundWindow(hwnd)
+	if cfg.OnTimer != nil {
+		procStatusSetTimer.Call(hwnd, 2, 500, 0)
+	}
 
 	var message struct {
 		hwnd    windows.Handle
@@ -973,6 +990,26 @@ func ShowRowListWindow(cfg RowListWindow) error {
 				updateScrollInfo()
 				procStatusInvalidateRect.Call(hwnd, 0, 1)
 				procStatusUpdateWindow.Call(hwnd)
+			}
+		}
+		if pendingTimer {
+			pendingTimer = false
+			if cfg.OnTimer != nil {
+				newRows, msg, changed := cfg.OnTimer()
+				if changed {
+					rows = newRows
+					if msg != "" {
+						footerText = msg
+					}
+					if err := ensureRowControls(); err != nil && footerText == "" {
+						footerText = err.Error()
+					}
+					afterRefresh()
+					replaceTooltips()
+					repositionRowControls()
+					procStatusInvalidateRect.Call(hwnd, 0, 1)
+					procStatusUpdateWindow.Call(hwnd)
+				}
 			}
 		}
 		if hasPendingCheck {

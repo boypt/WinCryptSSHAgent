@@ -17,6 +17,8 @@ func SourceHelp(source string) string {
 		return "Held in memory only, loaded from key files or added by an SSH client via ssh-add."
 	case "Upstream":
 		return "Forwarded from another SSH agent."
+	case "Security Key (Yubikey USB)":
+		return "FIDO security key forwarded from the system OpenSSH agent (ssh-sk-helper); signing prompts on the plugged-in key."
 	case "Hyper-V Host":
 		return "Provided by the Hyper-V host agent."
 	case "Registry":
@@ -57,7 +59,19 @@ func missingFingerprints(blocked, seen map[[sha256.Size]byte]struct{}) [][sha256
 }
 
 // TypeDisplay formats an SSH public-key type for compact UI display.
+// Security-key types collapse to the short forms OpenSSH itself uses
+// (ED25519-SK, ECDSA-SK); certificate forms gain a -CERT suffix.
 func TypeDisplay(keyType string) string {
+	switch keyType {
+	case "sk-ssh-ed25519@openssh.com":
+		return "ED25519-SK"
+	case "sk-ecdsa-sha2-nistp256@openssh.com":
+		return "ECDSA-SK"
+	case "sk-ssh-ed25519-cert-v01@openssh.com":
+		return "ED25519-SK-CERT"
+	case "sk-ecdsa-sha2-nistp256-cert-v01@openssh.com":
+		return "ECDSA-SK-CERT"
+	}
 	return strings.ToUpper(strings.TrimPrefix(keyType, "ssh-"))
 }
 

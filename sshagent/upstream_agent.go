@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strings"
 	"sync"
 	"time"
 
@@ -306,6 +307,23 @@ func (u *MultiUpstreamAgent) List() ([]*agent.Key, error) {
 		}
 	}
 	return merged, nil
+}
+
+// SKKeys returns the security-key (sk-*) identities currently offered by
+// the enabled upstreams, in list order.
+func (u *MultiUpstreamAgent) SKKeys() []agent.Key {
+	keys, err := u.List()
+	if err != nil {
+		return nil
+	}
+	var out []agent.Key
+	for _, k := range keys {
+		pub, err := ssh.ParsePublicKey(k.Blob)
+		if err == nil && strings.HasPrefix(pub.Type(), "sk-") {
+			out = append(out, *k)
+		}
+	}
+	return out
 }
 
 // CustomStatus summarizes the custom list for the status window.

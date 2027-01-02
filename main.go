@@ -224,6 +224,34 @@ func main() {
 		log.Printf("persist upstream config (migration): %v", err)
 	}
 	namedPipeApp.DisableCompat = upstreamCfg.SystemEnabled
+	if upstreamCfg.SystemEnabled {
+		// Reload previously downloaded security-key handle files into the
+		// system agent (its identities do not survive a service restart).
+		// The service is manual-start, so wait briefly for it to come up,
+		// then load once. Failures are log-only: an unloadable sk handle
+		// file must never pop a notification or dialog at startup.
+		go func() {
+			deadline := time.Now().Add(30 * time.Second)
+			for {
+				upstreamAgent.Probe()
+				if upstreamAgent.SystemAvailable() {
+					loaded, err := utils.LoadAllSKHandleFiles()
+					if loaded > 0 {
+						log.Printf("security keys: loaded %d handle file(s) into the system agent", loaded)
+					}
+					if err != nil {
+						log.Printf("security keys: auto-load skipped an unloadable handle file: %v", err)
+					}
+					return
+				}
+				if time.Now().After(deadline) {
+					log.Printf("security keys: system agent unavailable after 30s, skipping auto-load")
+					return
+				}
+				time.Sleep(3 * time.Second)
+			}
+		}()
+	}
 
 	// Confirm mode comes from the unified settings resolution (explicit
 	// flag/env > registry > default). Legacy: an explicit -confirm /
