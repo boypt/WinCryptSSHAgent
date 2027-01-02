@@ -65,6 +65,12 @@ open-source [NativeWarden](https://github.com/hronro/nativewarden).
   configured — automatically
   `\\.\pipe\openssh-ssh-agent` when WinCryptSSHAgent itself could not
   listen on it because another agent already owns it.
+* **FIDO security keys:** `sk-*` identities forwarded from the *system*
+  OpenSSH agent are shown under their own **Security Key (Yubikey USB)**
+  source in Key Manager. Download them from the plugged-in key (or reload
+  previously downloaded handle files) with Key Manager's
+  **Add Key → From Security Key (USB)**; see the
+  [YubiKey tutorial](yubikey_tutorial.md).
 * **Merging:** upstream identities are merged into every transport's key
   list unless the same public key is already held locally (local wins).
 * **Signing:** forwarded to the upstream agent only for keys it holds;

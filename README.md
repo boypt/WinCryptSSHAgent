@@ -61,7 +61,7 @@ the active pipe endpoint. Restart already-open terminals afterwards.
 | Topic | Where |
 |---|---|
 | Key sources: certificate store, memory, upstream, Hyper-V host; precedence, blocking, **Key Manager** | [doc/keys.md](doc/keys.md) |
-| YubiKey PIV setup for SSH (incl. connecting WSL1/WSL2 via Setup) | [doc/yubikey_tutorial.md](doc/yubikey_tutorial.md) |
+| YubiKey setup for SSH: FIDO security keys (Security Key NFC/C, no `ykman` needed) and PIV smart cards, incl. WSL1/WSL2 | [doc/yubikey_tutorial.md](doc/yubikey_tutorial.md) |
 | VS Code Git over SSH via the Windows OpenSSH pipe | [doc/vscode_tutorial.md](doc/vscode_tutorial.md) |
 | Hyper-V vsock detail, signing confirmation, touch notifications, debug log, environment variables, flags, files, complete uninstall | [doc/advanced.md](doc/advanced.md) |
 
