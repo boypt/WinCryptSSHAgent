@@ -2,26 +2,6 @@ package keydisplay
 
 import "testing"
 
-func TestSourceHelp(t *testing.T) {
-	tests := []struct {
-		source string
-		want   string
-	}{
-		{"Windows Cert", "Windows certificate store certificate."},
-		{"Memory", "Held in memory only, loaded from key files or added by an SSH client via ssh-add."},
-		{"Upstream", "Forwarded from another SSH agent."},
-		{"Hyper-V Host", "Provided by the Hyper-V host agent."},
-		{"Custom", "Custom"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.source, func(t *testing.T) {
-			if got := SourceHelp(tt.source); got != tt.want {
-				t.Errorf("SourceHelp(%q) = %q, want %q", tt.source, got, tt.want)
-			}
-		})
-	}
-}
-
 func TestTypeDisplay(t *testing.T) {
 	tests := []struct {
 		keyType string

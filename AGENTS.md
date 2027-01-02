@@ -13,7 +13,7 @@ Windows-only SSH agent (Go) exposing Windows Certificate Store / smart-card keys
 
 ## Tests, build & verify
 
-- Add unit tests for every new deterministic logic path, especially formatting, state selection, filtering, and precedence rules. Prefer small standard-library, table-driven tests with boundary cases.
+- Add unit tests for every new deterministic logic path, especially formatting, state selection, filtering, and precedence rules. Test behavior and outcomes from a functional perspective; do not assert UI copy, labels, tooltips, log/flag strings, or other fixed data values that merely mirror the implementation. Prefer small standard-library, table-driven tests with boundary cases.
 - Keep pure logic in platform-independent packages so it can be tested on Linux. Current portable test command: `go test ./internal/keydisplay`. Do not assume `go test ./...` can run on Linux; the app and many packages call Win32 APIs.
 - For Win32-specific behavior, cross-compile and use the UI smoke-test procedure below instead of writing tests that only assert mocked Win32 calls.
 - `go vet ./...` has pre-existing `possible misuse of unsafe.Pointer` warnings (`utils/pageant.go`, `capi/wincapi.go` - Win32 interop). Don't treat them as regressions; just don't add new ones.
