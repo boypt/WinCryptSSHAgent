@@ -134,7 +134,7 @@ func (w *appSettings) rows() []utils.AgentStatusRow {
 	rows := make([]utils.AgentStatusRow, 0, len(settings.Definitions))
 	for i, d := range settings.Definitions {
 		rows = append(rows, utils.AgentStatusRow{
-			Name:       d.Label,
+			Name:       settings.DisplayLabel(d),
 			Detail:     d.Detail,
 			Status:     settings.SourceLabel(settingSources, d.Key),
 			HelpText:   settings.TooltipText(d),

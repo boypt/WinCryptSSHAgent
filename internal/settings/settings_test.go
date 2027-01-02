@@ -119,6 +119,18 @@ func TestCAPISettingsAreGroupedBeforeGeneralSettings(t *testing.T) {
 	}
 }
 
+func TestDisplayLabelIndentsCAPISettings(t *testing.T) {
+	for _, d := range Definitions {
+		want := d.Label
+		if d.RequiresCapi {
+			want = "  " + want
+		}
+		if got := DisplayLabel(d); got != want {
+			t.Errorf("%s: DisplayLabel() = %q, want %q", d.Key, got, want)
+		}
+	}
+}
+
 func TestDebugLogDetailShowsLogPath(t *testing.T) {
 	d, ok := DefinitionByKey(KeyDebugLog)
 	if !ok {

@@ -46,6 +46,15 @@ type Definition struct {
 	RequiresCapi bool
 }
 
+// DisplayLabel indents CAPI-dependent settings beneath the Windows Cert Store
+// setting in the Settings list.
+func DisplayLabel(d Definition) string {
+	if d.RequiresCapi {
+		return "  " + d.Label
+	}
+	return d.Label
+}
+
 // Definitions lists every switch in dialog order.
 var Definitions = []Definition{
 	{Key: KeyDisableCapi, Flag: "disable-capi", Label: "Use Windows Cert Store",
