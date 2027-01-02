@@ -24,7 +24,7 @@ const (
 var currentSettings settings.Settings
 
 // settingSources remembers which origins explicitly set each switch, for
-// the Source column and flag/environment override display.
+// the Source column.
 var settingSources settings.Sources
 
 func flagSources() map[string]bool {
@@ -130,68 +130,19 @@ func newAppSettings(capiAgent *sshagent.CAPIAgent) *appSettings {
 	return &appSettings{capiAgent: capiAgent, results: make(chan settingsWindowResult, 1)}
 }
 
-func (w *appSettings) sourceText(d settings.Definition) string {
-	if _, ok := settingSources.Flags[d.Key]; ok {
-		return "Set by -" + d.Flag
-	}
-	if _, ok := settingSources.Env[d.Key]; ok {
-		return "Set by " + d.Env
-	}
-	if _, ok := settingSources.Registry[d.Key]; ok {
-		return "Saved"
-	}
-	return "Default"
-}
-
-// paramText renders one startup parameter in small type under the setting
-// name: the command-line flag when there is one, otherwise the environment
-// variable. Showing both overflows the name column for long names, so the
-// full list goes into the hover help instead (see fullParamText).
-func paramText(d settings.Definition) string {
-	if d.Flag != "" {
-		return "-" + d.Flag
-	}
-	return d.Env
-}
-
-// fullParamText lists every startup parameter for a setting, for the tooltip.
-func fullParamText(d settings.Definition) string {
-	parts := []string{}
-	if d.Flag != "" {
-		parts = append(parts, "-"+d.Flag)
-	}
-	if d.Env != "" {
-		parts = append(parts, d.Env)
-	}
-	text := ""
-	for i, p := range parts {
-		if i > 0 {
-			text += " · "
-		}
-		text += p
-	}
-	return text
-}
-
 func (w *appSettings) rows() []utils.AgentStatusRow {
 	rows := make([]utils.AgentStatusRow, 0, len(settings.Definitions))
 	for i, d := range settings.Definitions {
-		help := d.Help
-		if full := fullParamText(d); full != "" {
-			help += " (" + full + ")"
-		}
-		if d.Restart {
-			help += " Restart required."
-		}
 		rows = append(rows, utils.AgentStatusRow{
 			Name:       d.Label,
-			Detail:     paramText(d),
-			Status:     w.sourceText(d),
-			HelpText:   help,
+			Status:     settings.SourceLabel(settingSources, d.Key),
+			HelpText:   settings.TooltipText(d),
 			SetupID:    i + 1,
 			CheckBox:   true,
 			CheckLabel: "On",
 			Checked:    w.draft.Checked(d),
+			Disabled:   w.draft.Disabled(d),
+			GroupBreak: i > 0 && settings.Definitions[i-1].RequiresCapi && !d.RequiresCapi,
 		})
 	}
 	return rows
@@ -238,7 +189,7 @@ func (w *appSettings) show() {
 		err := utils.ShowRowListWindow(utils.RowListWindow{
 			Title:   "Settings",
 			Headers: []string{"Setting", "Source", "Enabled"},
-			Footer:  "Flag/env overrides saved values.",
+			Footer:  "Command-line and environment settings override saved values.",
 			Rows:    w.rows(),
 			Buttons: []utils.RowWindowButton{
 				{ID: settingsActionSave, Label: "Save"},

@@ -20,6 +20,7 @@ type AgentStatusRow struct {
 	CheckBox   bool
 	CheckLabel string
 	Checked    bool
+	Disabled   bool
 	GroupBreak bool
 }
 
@@ -126,6 +127,7 @@ type statusPaintStruct struct {
 var (
 	statusGDI32                   = syscall.NewLazyDLL("gdi32.dll")
 	procStatusGetSysColorBrush    = moduser32.NewProc("GetSysColorBrush")
+	procStatusEnableWindow        = moduser32.NewProc("EnableWindow")
 	procStatusSetWindowPos        = moduser32.NewProc("SetWindowPos")
 	procStatusShowWindow          = moduser32.NewProc("ShowWindow")
 	procStatusUpdateWindow        = moduser32.NewProc("UpdateWindow")
@@ -416,7 +418,11 @@ func ShowRowListWindow(cfg RowListWindow) error {
 					procStatusSelectObject.Call(hdc, font)
 				}
 			}
-			drawText(hdc, row.Name, 30, nameY, 300, 23, 0)
+			nameColor := uintptr(0)
+			if row.Disabled {
+				nameColor = colorNeutral
+			}
+			drawText(hdc, row.Name, 30, nameY, 300, 23, nameColor)
 			color := uintptr(colorNeutral)
 			switch {
 			case row.Status == "Listening" || row.Status == "Available" || strings.HasSuffix(row.Status, "Loaded"):
@@ -711,6 +717,11 @@ func ShowRowListWindow(cfg RowListWindow) error {
 			checkState = bstChecked
 		}
 		procSendMessage.Call(button, bmSetCheck, checkState, 0)
+		enabled := uintptr(1)
+		if rows[rowIdx].Disabled {
+			enabled = 0
+		}
+		procStatusEnableWindow.Call(button, enabled)
 		return nil
 	}
 	repositionRowControls := func() {
@@ -756,6 +767,11 @@ func ShowRowListWindow(cfg RowListWindow) error {
 					checkState = bstChecked
 				}
 				procSendMessage.Call(checkBoxes[i], bmSetCheck, checkState, 0)
+				enabled := uintptr(1)
+				if row.Disabled {
+					enabled = 0
+				}
+				procStatusEnableWindow.Call(checkBoxes[i], enabled)
 			} else if row.SetupID != 0 {
 				controlID := uintptr(100 + i)
 				setupControlIDs[controlID] = row.SetupID

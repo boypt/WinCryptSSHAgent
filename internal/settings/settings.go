@@ -4,6 +4,8 @@
 // (flag > environment > registry > default).
 package settings
 
+import "strings"
+
 // Setting keys. The registry value name equals the key.
 const (
 	KeyDisableCapi             = "DisableCapi"
@@ -32,37 +34,52 @@ type Settings struct {
 
 // Definition describes one switch for display and resolution.
 type Definition struct {
-	Key     string
-	Flag    string // command-line flag name, "" if none
-	Env     string // environment variable name, "" if none
-	Label   string // checkbox row label (phrased so checked = enabled)
-	Help    string
-	Invert  bool // checkbox is checked when the underlying setting is false
-	Restart bool // change takes effect only after restart
+	Key          string
+	Flag         string // command-line flag name, "" if none
+	Env          string // environment variable name, "" if none
+	Label        string // checkbox row label (phrased so checked = enabled)
+	Help         string
+	OnHelp       string
+	Invert       bool // checkbox is checked when the underlying setting is false
+	Restart      bool // change takes effect only after restart
+	RequiresCapi bool
 }
 
 // Definitions lists every switch in dialog order.
 var Definitions = []Definition{
-	{Key: KeyDisableCapi, Flag: "disable-capi", Label: "Use certificate store",
-		Help: "Off: serve in-memory keys only.", Invert: true, Restart: true},
+	{Key: KeyDisableCapi, Flag: "disable-capi", Label: "Use Windows Cert Store",
+		Help:   "Selects the source of Windows SSH keys.",
+		OnHelp: "Use certificates from the Windows Cert Store; off serves in-memory keys only.",
+		Invert: true, Restart: true},
 	{Key: KeyDisableCapiAutoload, Flag: "disable-capi-autoload", Env: "WCSA_DISABLE_CAPI_AUTOLOAD",
-		Label: "Skip auto-discovery",
-		Help:  "Restore only Key Manager selections; don't scan the full store.", Restart: true},
-	{Key: KeySmartCardLogonOnly, Flag: "smart-card-logon-only", Label: "Smart-card logon only",
-		Help: "Only certs with Client Auth + Smart Card Logon EKU.", Restart: true},
-	{Key: KeyDisablePinCache, Flag: "disable-pin-cache", Label: "Clear smart-card PIN cache",
-		Help: "Clear after each operation; PIN needed again next time."},
-	{Key: KeyConfirmRequired, Flag: "confirm", Env: "WCSA_CONFIRM", Label: "Confirm before signing",
-		Help: "Ask before every signature; off = sign automatically."},
+		Label:   "Load only selected certs",
+		Help:    "Controls automatic discovery from the Windows Cert Store.",
+		OnHelp:  "Restore only Key Manager selections; skip scanning the full store.",
+		Restart: true, RequiresCapi: true},
+	{Key: KeySmartCardLogonOnly, Flag: "smart-card-logon-only", Label: "Load only Smart Card Logon certs",
+		Help:    "Filters certificate eligibility by EKU.",
+		OnHelp:  "Load and offer only Windows certificates with both Client Authentication and Smart Card Logon EKUs.",
+		Restart: true, RequiresCapi: true},
+	{Key: KeyDisablePinCache, Flag: "disable-pin-cache", Label: "Clear Smart Card PIN cache",
+		Help:         "Controls whether Smart Card PINs are cached.",
+		OnHelp:       "Clear the cache after each signing operation; the next signature may prompt again.",
+		RequiresCapi: true},
 	{Key: KeyTouchNotify, Flag: "touch-notify", Env: "WCSA_TOUCH_NOTIFY", Label: "Slow-signing touch reminder",
-		Help: "Remind to touch key if CAPI signing takes >1.5s."},
+		Help:   "Controls touch reminders during CAPI signing.",
+		OnHelp: "Remind to touch the key if signing takes over 1.5 seconds.", RequiresCapi: true},
+	{Key: KeyCheckSmartCardService, Env: "WCSA_CHECKSVR", Label: "Warn if Smart Card Service is stopped",
+		Help:   "Checks Smart Card Service status before CAPI signing.",
+		OnHelp: "Warn and offer to start it if stopped.", RequiresCapi: true},
+	{Key: KeyConfirmRequired, Flag: "confirm", Env: "WCSA_CONFIRM", Label: "Confirm Signing",
+		Help:   "Controls confirmation for signing requests.",
+		OnHelp: "Ask before every signature; off signs automatically."},
 	{Key: KeyDisableAuthNotification, Flag: "disable-auth-notify", Env: "WCSA_DISABLE_AUTH_NOTIFY",
-		Label: "Signing success notifications",
-		Help:  "Notify after successful signing.", Invert: true},
-	{Key: KeyCheckSmartCardService, Env: "WCSA_CHECKSVR", Label: "Smart Card service warning",
-		Help: "Warn before signing if the service is stopped."},
+		Label:  "Signing Notification",
+		Help:   "Controls successful-signing notifications.",
+		OnHelp: "Notify after each successful signature.", Invert: true},
 	{Key: KeyDebugLog, Env: "WCSA_DEBUG", Label: "Debug log",
-		Help: "Log to %USERPROFILE%\\WCSA_DEBUG.log.", Restart: true},
+		Help:   "Controls diagnostic logging.",
+		OnHelp: "Write to %USERPROFILE%\\WCSA_DEBUG.log.", Restart: true},
 }
 
 // Sources carries explicitly-set values per origin, keyed by setting key.
@@ -166,6 +183,11 @@ func (s *Settings) SetChecked(d Definition, checked bool) {
 	s.Set(d.Key, v)
 }
 
+// Disabled reports whether a CAPI-only setting is unavailable in the current mode.
+func (s Settings) Disabled(d Definition) bool {
+	return d.RequiresCapi && s.DisableCapi
+}
+
 // RestartRequired reports whether any restart-only setting differs.
 func (a Settings) RestartRequired(b Settings) bool {
 	for _, d := range Definitions {
@@ -184,4 +206,58 @@ func DefinitionByKey(key string) (Definition, bool) {
 		}
 	}
 	return Definition{}, false
+}
+
+// SourceLabel reports the human-readable origin category for a setting.
+func SourceLabel(s Sources, key string) string {
+	if _, ok := s.Flags[key]; ok {
+		return "Command line"
+	}
+	if _, ok := s.Env[key]; ok {
+		return "Environment"
+	}
+	if _, ok := s.Registry[key]; ok {
+		return "Saved"
+	}
+	return "Default"
+}
+
+// StartupParameterHelp lists the technical startup inputs for a setting.
+func StartupParameterHelp(d Definition) string {
+	parts := make([]string, 0, 2)
+	if d.Flag != "" {
+		parts = append(parts, "-"+d.Flag)
+	}
+	if d.Env != "" {
+		parts = append(parts, d.Env)
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "Startup parameters: " + strings.Join(parts, " · ")
+}
+
+// TooltipText separates the setting description and On behavior from the
+// technical startup parameters.
+func TooltipText(d Definition) string {
+	text := d.Help
+	if d.OnHelp != "" {
+		if text != "" {
+			text += " "
+		}
+		text += "On: " + d.OnHelp
+	}
+	if d.Restart {
+		if text != "" {
+			text += " "
+		}
+		text += "Restart required."
+	}
+	if startup := StartupParameterHelp(d); startup != "" {
+		if text != "" {
+			text += "\r\n"
+		}
+		text += startup
+	}
+	return text
 }
