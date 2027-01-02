@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"log"
 	"strings"
-	"time"
 
 	"github.com/buptczq/WinCryptSSHAgent/app"
 	"github.com/buptczq/WinCryptSSHAgent/internal/upstreamconfig"
@@ -37,10 +36,12 @@ type agentStatus struct {
 }
 
 type skFlowState struct {
-	deadline  time.Time
-	startedAt time.Time
-	before    []string
-	attempted map[string]bool
+	done chan skDownloadOutcome
+}
+
+type skDownloadOutcome struct {
+	files []utils.SKHandleFile
+	err   error
 }
 
 func newAgentStatus(menu *Menu) *agentStatus {
@@ -327,16 +328,21 @@ func (s *agentStatus) startSKDownload() ([]utils.AgentStatusRow, string) {
 		return s.finishSKDownload(loadedFiles)
 	}
 
-	if err := utils.LaunchSKDownloadElevated(); err != nil {
-		return s.rows(), "Could not open the elevated download window: " + err.Error()
-	}
-	s.skFlow = &skFlowState{
-		deadline:  time.Now().Add(120 * time.Second),
-		startedAt: time.Now(),
-		before:    utils.SKHandleFileNames(files),
-		attempted: make(map[string]bool),
-	}
-	return s.rows(), "Waiting for security key download… enter the PIN and touch the key in the elevated window."
+	done := make(chan skDownloadOutcome, 1)
+	s.skFlow = &skFlowState{done: done}
+	go func() {
+		downloaded, err := utils.DownloadSKKeysViaElevatedConsole()
+		if err == nil {
+			for _, f := range downloaded {
+				if lerr := utils.LoadSKHandleFile(f.Path); lerr != nil {
+					err = lerr
+					break
+				}
+			}
+		}
+		done <- skDownloadOutcome{files: downloaded, err: err}
+	}()
+	return s.rows(), "Waiting for security key… plug in the YubiKey via USB if needed."
 }
 
 // finishSKDownload verifies the loaded keys reached the system agent and
@@ -365,48 +371,23 @@ func (s *agentStatus) finishSKDownload(files []utils.SKHandleFile) ([]utils.Agen
 	return s.rows(), "Security key loaded. Signings will prompt for touch on the key itself."
 }
 
-// onTimer drives the download state machine from the window loop: poll for
-// the downloaded handle file, load it, and finish.
+// onTimer collects the download goroutine's outcome on the window loop
+// thread and finishes the flow (verification dialog + row refresh).
 func (s *agentStatus) onTimer() ([]utils.AgentStatusRow, string, bool) {
 	if s.skFlow == nil {
 		return nil, "", false
 	}
-	files, err := utils.ListSKHandleFiles()
-	if err == nil {
-		beforeSet := make(map[string]struct{}, len(s.skFlow.before))
-		for _, n := range s.skFlow.before {
-			beforeSet[n] = struct{}{}
-		}
-		var fresh []utils.SKHandleFile
-		for _, f := range files {
-			if s.skFlow.attempted[f.Name] {
-				continue
-			}
-			// Fresh = newly appeared, or rewritten by this download run
-			// (ssh-keygen -K overwrites the same deterministic filename).
-			_, existed := beforeSet[f.Name]
-			if !existed || f.ModTime.After(s.skFlow.startedAt.Add(-2*time.Second)) {
-				s.skFlow.attempted[f.Name] = true
-				fresh = append(fresh, f)
-			}
-		}
-		if len(fresh) > 0 {
-			for _, f := range fresh {
-				if err := utils.LoadSKHandleFile(f.Path); err != nil {
-					s.skFlow = nil
-					return s.rows(), "Downloaded key could not be loaded: " + err.Error(), true
-				}
-			}
-			s.skFlow = nil
-			rows, msg := s.finishSKDownload(fresh)
-			return rows, msg, true
-		}
-	}
-	if time.Now().After(s.skFlow.deadline) {
+	select {
+	case out := <-s.skFlow.done:
 		s.skFlow = nil
-		return s.rows(), "Security key download timed out — check the elevated window (UAC declined, wrong PIN, or key not plugged in?) and try again.", true
+		if out.err != nil {
+			return s.rows(), "Security key download failed: " + out.err.Error(), true
+		}
+		rows, msg := s.finishSKDownload(out.files)
+		return rows, msg, true
+	default:
+		return nil, "", false
 	}
-	return nil, "", false
 }
 
 func (s *agentStatus) setupOpenSSHPipe() {

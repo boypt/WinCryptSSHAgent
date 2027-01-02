@@ -9,6 +9,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"github.com/buptczq/WinCryptSSHAgent/internal/upstreamconfig"
 	"golang.org/x/crypto/ssh"
@@ -79,28 +80,6 @@ func SKHandleFileNames(files []SKHandleFile) []string {
 	return names
 }
 
-// LaunchSKDownloadElevated opens a visible elevated PowerShell running
-// ssh-keygen -K in ~/.ssh, which downloads resident (discoverable) security
-// keys from the plugged-in authenticator to handle files. Downloading needs
-// elevation and a console for the PIN prompt; the tray polls the directory
-// for the resulting files.
-func LaunchSKDownloadElevated() error {
-	script := `$ErrorActionPreference = 'Continue'` + "\n" +
-		`Set-Location "$env:USERPROFILE\.ssh"` + "\n" +
-		`& "$env:WINDIR\System32\OpenSSH\ssh-keygen.exe" -K` + "\n" +
-		`Write-Host ""` + "\n" +
-		`Read-Host "Security key download finished. Press Enter to close"` + "\n"
-	scriptPath := filepath.Join(os.TempDir(), "wincrypt-sk-download.ps1")
-	if err := os.WriteFile(scriptPath, []byte(script), 0o644); err != nil {
-		return err
-	}
-	verbPtr, _ := syscall.UTF16PtrFromString("runas")
-	exePtr, _ := windows.UTF16PtrFromString(filepath.Join(os.Getenv("WINDIR"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe"))
-	argsPtr, _ := windows.UTF16PtrFromString(`-NoProfile -ExecutionPolicy Bypass -File "` + scriptPath + `"`)
-	cwdPtr, _ := syscall.UTF16PtrFromString(sshDir())
-	return windows.ShellExecute(0, verbPtr, exePtr, argsPtr, cwdPtr, 1) // SW_SHOWNORMAL
-}
-
 // LoadSKHandleFile loads one handle file into the system OpenSSH agent.
 func LoadSKHandleFile(path string) error {
 	cmd := exec.Command(openSSHExe("ssh-add.exe"), "-S", "internal", path)
@@ -154,3 +133,120 @@ func ReadSKPublicKey(handlePath string) (string, error) {
 	}
 	return strings.TrimSpace(string(raw)), nil
 }
+
+// --- Elevated download console -------------------------------------------------
+//
+// Downloading resident keys with ssh-keygen -K requires elevation and an
+// interactive console for its PIN prompt on Windows (raw HID access is
+// claimed by the platform WebAuthn stack, and the helper spawned by the
+// SYSTEM ssh-agent cannot see the device). The tray opens an elevated
+// PowerShell window running ssh-keygen -K in ~/.ssh and polls the directory
+// for the resulting handle files.
+
+func powershellExe() string {
+	if windir := os.Getenv("WINDIR"); windir != "" {
+		return filepath.Join(windir, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+	}
+	return "powershell.exe"
+}
+
+// skDownloadWindowTitle is set on the elevated download console so the tray
+// can find and raise it.
+const skDownloadWindowTitle = "WinCryptSSHAgent - Security Key Download"
+
+var procFindWindowW = moduser32.NewProc("FindWindowW")
+
+// raiseSKDownloadWindow brings the elevated download window to the foreground
+// when it exists and is not already foreground. Cross-integrity foreground
+// activation may be denied; the script also raises itself at startup, so
+// this is only a backup.
+func raiseSKDownloadWindow() bool {
+	titlePtr, err := windows.UTF16PtrFromString(skDownloadWindowTitle)
+	if err != nil {
+		return false
+	}
+	hwnd, _, _ := procFindWindowW.Call(0, uintptr(unsafe.Pointer(titlePtr)))
+	if hwnd == 0 {
+		return false
+	}
+	fg, _, _ := procGetForegroundWindow.Call()
+	if fg == hwnd {
+		return true
+	}
+	forceForegroundWindow(hwnd)
+	fg, _, _ = procGetForegroundWindow.Call()
+	return fg == hwnd
+}
+
+// LaunchSKDownloadElevated opens a visible elevated PowerShell window
+// running ssh-keygen -K in ~/.ssh, which downloads resident (discoverable)
+// security keys from the plugged-in authenticator to handle files.
+func LaunchSKDownloadElevated() error {
+	script := `$ErrorActionPreference = 'Continue'` + "\n" +
+		`$host.UI.RawUI.WindowTitle = 'WinCryptSSHAgent - Security Key Download'` + "\n" +
+		`Add-Type -TypeDefinition @"` + "\n" +
+		`using System;` + "\n" +
+		`using System.Runtime.InteropServices;` + "\n" +
+		`public static class WcsaWin32 {` + "\n" +
+		`  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);` + "\n" +
+		`  [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hWnd);` + "\n" +
+		`  [DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow();` + "\n" +
+		`}` + "\n" +
+		`"@` + "\n" +
+		`$hwnd = [WcsaWin32]::GetConsoleWindow()` + "\n" +
+		`if ($hwnd -ne [IntPtr]::Zero) { [void][WcsaWin32]::BringWindowToTop($hwnd); [void][WcsaWin32]::SetForegroundWindow($hwnd) }` + "\n" +
+		`Set-Location "$env:USERPROFILE\.ssh"` + "\n" +
+		`& "$env:WINDIR\System32\OpenSSH\ssh-keygen.exe" -K` + "\n" +
+		`$code = $LASTEXITCODE` + "\n" +
+		`Write-Host ""` + "\n" +
+		`if ($code -ne 0) { Write-Host "Download did not complete (exit code $code). Make sure the key is plugged in via USB, then try Download again." } else { Write-Host "Security key download finished. Press Enter to close" }` + "\n" +
+		`[Console]::ReadLine() | Out-Null` + "\n"
+	scriptPath := filepath.Join(os.TempDir(), "wincrypt-sk-download.ps1")
+	if err := os.WriteFile(scriptPath, []byte(script), 0o644); err != nil {
+		return err
+	}
+	verbPtr, _ := syscall.UTF16PtrFromString("runas")
+	exePtr, _ := windows.UTF16PtrFromString(powershellExe())
+	argsPtr, _ := windows.UTF16PtrFromString(`-NoProfile -ExecutionPolicy Bypass -File "` + scriptPath + `"`)
+	cwdPtr, _ := syscall.UTF16PtrFromString(sshDir())
+	return windows.ShellExecute(0, verbPtr, exePtr, argsPtr, cwdPtr, 1) // SW_SHOWNORMAL
+}
+
+// DownloadSKKeysViaElevatedConsole snapshots ~/.ssh, launches the elevated
+// download window, and polls until fresh handle files appear or the deadline
+// passes. It returns the fresh files.
+func DownloadSKKeysViaElevatedConsole() ([]SKHandleFile, error) {
+	before, _ := ListSKHandleFiles()
+	beforeSet := make(map[string]struct{}, len(before))
+	for _, f := range before {
+		beforeSet[f.Name] = struct{}{}
+	}
+	startedAt := time.Now()
+	if err := LaunchSKDownloadElevated(); err != nil {
+		return nil, fmt.Errorf("could not open the elevated download window: %w", err)
+	}
+
+	deadline := startedAt.Add(180 * time.Second)
+	raised := false
+	for {
+		if !raised {
+			raised = raiseSKDownloadWindow()
+		}
+		files, _ := ListSKHandleFiles()
+		var fresh []SKHandleFile
+		for _, f := range files {
+			_, existed := beforeSet[f.Name]
+			if !existed || f.ModTime.After(startedAt.Add(-2*time.Second)) {
+				fresh = append(fresh, f)
+			}
+		}
+		if len(fresh) > 0 {
+			return fresh, nil
+		}
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("security key download timed out — is a security key plugged in via USB? (UAC declined, wrong PIN, or no device; see the download window)")
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+}
+
