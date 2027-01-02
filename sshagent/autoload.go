@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/buptczq/WinCryptSSHAgent/internal/upstreamconfig"
 	"github.com/buptczq/WinCryptSSHAgent/utils"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
@@ -211,7 +212,8 @@ func siblingPubComment(path string, priv interface{}) string {
 }
 
 // DefaultKeyFiles returns ~/.ssh/id_* (excluding *.pub, *.cert — the latter
-// also covers *cert.pub) plus WCSA_KEYS entries, de-duplicated.
+// also covers *cert.pub — and sk handle files, served via the system agent
+// upstream) plus WCSA_KEYS entries, de-duplicated.
 func DefaultKeyFiles() []string {
 	seen := make(map[string]bool)
 	var files []string
@@ -227,6 +229,12 @@ func DefaultKeyFiles() []string {
 		for _, m := range matches {
 			base := filepath.Base(m)
 			if strings.HasSuffix(base, ".pub") || strings.HasSuffix(base, ".cert") {
+				continue
+			}
+			// sk handle files are served via the system OpenSSH agent
+			// upstream, not the memory keyring; scanning them here would
+			// only fail parsing and raise a skip notification.
+			if upstreamconfig.IsSKHandleFileName(base) {
 				continue
 			}
 			if st, err := os.Stat(m); err != nil || st.IsDir() {
@@ -256,6 +264,11 @@ func addKeyFileForGeneration(ag agent.Agent, path, source string, generation uin
 	key, err := parseKeyFile(path, generation)
 	if err != nil {
 		log.Printf("autoload: skip <%s> source=%s: %v", filepath.Base(path), source, err)
+		if upstreamconfig.IsSKHandleFileName(filepath.Base(path)) {
+			// sk handle files (e.g. remembered saved-path restores) are
+			// served by the system agent upstream; skip silently.
+			return err
+		}
 		if errors.Is(err, ErrDecryptFailed) {
 			utils.MessageBoxForeground("Import Key", fmt.Sprintf("Could not unlock key:\n%v", err), utils.MB_ICONWARNING)
 		} else {

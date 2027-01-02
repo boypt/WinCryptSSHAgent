@@ -37,6 +37,10 @@ type agentStatus struct {
 
 type skFlowState struct {
 	done chan skDownloadOutcome
+	// loadedFiles are handle files already loaded in the system agent at
+	// download start; used as fallback when the plugged-in device yields
+	// nothing new.
+	loadedFiles []utils.SKHandleFile
 }
 
 type skDownloadOutcome struct {
@@ -275,8 +279,10 @@ func (s *agentStatus) setupCustomUpstream() {
 }
 
 // startSKDownload begins the security-key download flow: load any handle
-// files already on disk but not yet in the system agent, otherwise open the
-// elevated download window and let onTimer watch for the result.
+// files already on disk but not yet in the system agent; otherwise sync
+// from the currently plugged-in device (which may hold a different key than
+// the already-loaded one) via the elevated download window, with the
+// already-loaded keys as fallback when it yields nothing.
 func (s *agentStatus) startSKDownload() ([]utils.AgentStatusRow, string) {
 	if s.skFlow != nil {
 		return s.rows(), "Security key download already in progress — finish it in the elevated window."
@@ -322,14 +328,12 @@ func (s *agentStatus) startSKDownload() ([]utils.AgentStatusRow, string) {
 		}
 		return s.finishSKDownload(unloaded)
 	}
-	if len(loadedFiles) > 0 {
-		// Already downloaded and loaded: finish immediately instead of
-		// re-downloading the same-named file.
-		return s.finishSKDownload(loadedFiles)
-	}
+	// Otherwise always sync from the currently plugged-in device first: it
+	// may be a different key than the one already loaded. loadedFiles is
+	// only the fallback if that device yields nothing.
 
 	done := make(chan skDownloadOutcome, 1)
-	s.skFlow = &skFlowState{done: done}
+	s.skFlow = &skFlowState{done: done, loadedFiles: loadedFiles}
 	go func() {
 		downloaded, err := utils.DownloadSKKeysViaElevatedConsole()
 		if err == nil {
@@ -379,8 +383,13 @@ func (s *agentStatus) onTimer() ([]utils.AgentStatusRow, string, bool) {
 	}
 	select {
 	case out := <-s.skFlow.done:
+		loadedFiles := s.skFlow.loadedFiles
 		s.skFlow = nil
 		if out.err != nil {
+			if len(loadedFiles) > 0 {
+				rows, msg := s.finishSKDownload(loadedFiles)
+				return rows, msg + " (nothing new downloaded from the plugged-in key)", true
+			}
 			return s.rows(), "Security key download failed: " + out.err.Error(), true
 		}
 		rows, msg := s.finishSKDownload(out.files)
