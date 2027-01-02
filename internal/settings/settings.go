@@ -38,6 +38,7 @@ type Definition struct {
 	Flag         string // command-line flag name, "" if none
 	Env          string // environment variable name, "" if none
 	Label        string // checkbox row label (phrased so checked = enabled)
+	Detail       string // optional small text beneath the setting label
 	Help         string
 	OnHelp       string
 	Invert       bool // checkbox is checked when the underlying setting is false
@@ -78,6 +79,7 @@ var Definitions = []Definition{
 		Help:   "Controls successful-signing notifications.",
 		OnHelp: "Notify after each successful signature.", Invert: true},
 	{Key: KeyDebugLog, Env: "WCSA_DEBUG", Label: "Debug log",
+		Detail: "%USERPROFILE%\\WCSA_DEBUG.log",
 		Help:   "Controls diagnostic logging.",
 		OnHelp: "Write to %USERPROFILE%\\WCSA_DEBUG.log.", Restart: true},
 }

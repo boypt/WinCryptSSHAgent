@@ -119,6 +119,16 @@ func TestCAPISettingsAreGroupedBeforeGeneralSettings(t *testing.T) {
 	}
 }
 
+func TestDebugLogDetailShowsLogPath(t *testing.T) {
+	d, ok := DefinitionByKey(KeyDebugLog)
+	if !ok {
+		t.Fatal("DebugLog definition not found")
+	}
+	if want := `%USERPROFILE%\WCSA_DEBUG.log`; d.Detail != want {
+		t.Fatalf("DebugLog detail = %q, want %q", d.Detail, want)
+	}
+}
+
 func TestDefinitionsCoverAllKeysOnce(t *testing.T) {
 	seen := map[string]bool{}
 	for _, d := range Definitions {
