@@ -182,6 +182,7 @@ func (w *appSettings) onAction(id int) ([]utils.AgentStatusRow, string) {
 // locked OS thread, mirroring Agent Status.
 func (w *appSettings) show() {
 	if w.windowOpen {
+		utils.RaiseRowListWindow("Settings")
 		return
 	}
 	w.windowOpen = true

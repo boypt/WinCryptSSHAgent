@@ -3,8 +3,10 @@ package utils
 import (
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"unsafe"
 
@@ -22,6 +24,55 @@ type AgentStatusRow struct {
 	Checked    bool
 	Disabled   bool
 	GroupBreak bool
+}
+
+// Row-list windows are singletons per title (Agent Status, Settings, Key
+// Manager): each registers its own window class derived from the title,
+// because its WndProc is a closure over per-window state and RegisterClassEx
+// fails while the same class is still registered. A second open for a title
+// that is already showing raises the existing window instead.
+var (
+	statusWindowMu   sync.Mutex
+	statusWindowOpen = map[string]uintptr{} // title -> hwnd (0 while creating)
+)
+
+func claimStatusWindow(title string) (existing uintptr, claimed bool) {
+	statusWindowMu.Lock()
+	defer statusWindowMu.Unlock()
+	if hwnd, ok := statusWindowOpen[title]; ok {
+		return hwnd, false
+	}
+	statusWindowOpen[title] = 0
+	return 0, true
+}
+
+func releaseStatusWindow(title string) {
+	statusWindowMu.Lock()
+	defer statusWindowMu.Unlock()
+	delete(statusWindowOpen, title)
+}
+
+// RaiseRowListWindow brings the already-open row-list window titled title
+// to the foreground (restoring it if minimized). It reports false when no
+// such window is open.
+func RaiseRowListWindow(title string) bool {
+	statusWindowMu.Lock()
+	hwnd, ok := statusWindowOpen[title]
+	statusWindowMu.Unlock()
+	if !ok || hwnd == 0 {
+		return false
+	}
+	procStatusShowWindow.Call(hwnd, swRestore)
+	forceForegroundWindow(hwnd)
+	return true
+}
+
+func setStatusWindowHwnd(title string, hwnd uintptr) {
+	statusWindowMu.Lock()
+	defer statusWindowMu.Unlock()
+	if _, ok := statusWindowOpen[title]; ok {
+		statusWindowOpen[title] = hwnd
+	}
 }
 
 const (
@@ -62,6 +113,7 @@ const (
 	wmPaint          = 0x000F
 	wmSetFont        = 0x0030
 	swShow           = 5
+	swRestore        = 9
 	swHide           = 0
 	swShowWindow     = 0x0040
 	colorBtnFace     = 15
@@ -260,12 +312,18 @@ type RowListWindow struct {
 }
 
 // ShowRowListWindow displays a native Win32 row-list window. It uses only
-// system APIs and blocks until closed.
+// system APIs and blocks until closed. One window per Title may be open at a
+// time; a duplicate open raises the existing window and returns nil.
 func ShowRowListWindow(cfg RowListWindow) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
 	title := cfg.Title
+	if _, claimed := claimStatusWindow(title); !claimed {
+		RaiseRowListWindow(title)
+		return nil
+	}
+	defer releaseStatusWindow(title)
 	rows := cfg.Rows
 	footerText := cfg.Footer
 	onSetup := cfg.OnSetup
@@ -275,7 +333,10 @@ func ShowRowListWindow(cfg RowListWindow) error {
 	if err != nil {
 		return err
 	}
-	classNamePtr, err := syscall.UTF16PtrFromString(statusWindowClass)
+	titleHash := fnv.New32a()
+	_, _ = titleHash.Write([]byte(title))
+	classNamePtr, err := syscall.UTF16PtrFromString(
+		fmt.Sprintf("%s#%x", statusWindowClass, titleHash.Sum32()))
 	if err != nil {
 		return err
 	}
@@ -582,6 +643,7 @@ func ShowRowListWindow(cfg RowListWindow) error {
 		}
 		return fmt.Errorf("create status window: %w", createErr)
 	}
+	setStatusWindowHwnd(title, hwnd)
 	defer func() {
 		pDestroyWindow.Call(hwnd)
 		if detailFont != 0 {

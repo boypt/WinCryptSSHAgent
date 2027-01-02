@@ -173,6 +173,7 @@ Click OK to copy only the configuration block to the clipboard.`
 // OS thread, so menu actions such as Quit are still handled.
 func (s *agentStatus) show() {
 	if s.windowOpen {
+		utils.RaiseRowListWindow("Agent Status")
 		return
 	}
 	s.windowOpen = true

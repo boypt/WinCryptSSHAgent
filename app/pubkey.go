@@ -42,6 +42,7 @@ func (s *PubKeyView) Menu(register func(id AppId, name string, handler func())) 
 // the tray event loop stays responsive; the dialog applies changes live.
 func (s *PubKeyView) onManageKeys() {
 	if !s.windowOpen.CompareAndSwap(false, true) {
+		utils.RaiseRowListWindow("Key Manager")
 		return
 	}
 	go func() {
