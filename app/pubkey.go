@@ -240,8 +240,10 @@ func (s *PubKeyView) showKeysWindow() {
 	}
 
 	buttons := []utils.RowWindowButton{
-		{ID: keysAddButtonID, Label: "Add Key", Width: 90},
-		{ID: keysDownloadSKButtonID, Label: "Download Security Key", Width: 170},
+		{ID: keysAddButtonID, Label: "Add Key", Width: 90, Menu: []utils.RowWindowMenuItem{
+			{ID: keysAddButtonID, Label: "From File..."},
+			{ID: keysDownloadSKButtonID, Label: "From Security Key (USB)"},
+		}},
 		{ID: keysRemoveAllButtonID, Label: "Remove All", Width: 110},
 		{ID: keysCopyButtonID, Label: "Copy Pubkeys", Width: 130},
 	}

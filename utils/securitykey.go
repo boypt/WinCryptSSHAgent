@@ -1,6 +1,8 @@
 package utils
 
 import (
+	"encoding/base64"
+	"encoding/binary"
 	"fmt"
 	"os"
 	"os/exec"
@@ -9,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf16"
 	"unsafe"
 
 	"github.com/buptczq/WinCryptSSHAgent/internal/upstreamconfig"
@@ -156,16 +159,21 @@ const skDownloadWindowTitle = "WinCryptSSHAgent - Security Key Download"
 
 var procFindWindowW = moduser32.NewProc("FindWindowW")
 
+func findSKDownloadWindow() uintptr {
+	titlePtr, err := windows.UTF16PtrFromString(skDownloadWindowTitle)
+	if err != nil {
+		return 0
+	}
+	hwnd, _, _ := procFindWindowW.Call(0, uintptr(unsafe.Pointer(titlePtr)))
+	return hwnd
+}
+
 // raiseSKDownloadWindow brings the elevated download window to the foreground
 // when it exists and is not already foreground. Cross-integrity foreground
 // activation may be denied; the script also raises itself at startup, so
 // this is only a backup.
 func raiseSKDownloadWindow() bool {
-	titlePtr, err := windows.UTF16PtrFromString(skDownloadWindowTitle)
-	if err != nil {
-		return false
-	}
-	hwnd, _, _ := procFindWindowW.Call(0, uintptr(unsafe.Pointer(titlePtr)))
+	hwnd := findSKDownloadWindow()
 	if hwnd == 0 {
 		return false
 	}
@@ -178,9 +186,21 @@ func raiseSKDownloadWindow() bool {
 	return fg == hwnd
 }
 
+// powershellEncodedCommand encodes a script for PowerShell's
+// -EncodedCommand switch: Base64 over UTF-16LE bytes.
+func powershellEncodedCommand(script string) string {
+	u16 := utf16.Encode([]rune(script))
+	buf := make([]byte, len(u16)*2)
+	for i, v := range u16 {
+		binary.LittleEndian.PutUint16(buf[i*2:], v)
+	}
+	return base64.StdEncoding.EncodeToString(buf)
+}
+
 // LaunchSKDownloadElevated opens a visible elevated PowerShell window
 // running ssh-keygen -K in ~/.ssh, which downloads resident (discoverable)
-// security keys from the plugged-in authenticator to handle files.
+// security keys from the plugged-in authenticator to handle files. The
+// script travels as -EncodedCommand so nothing is written to disk.
 func LaunchSKDownloadElevated() error {
 	script := `$ErrorActionPreference = 'Continue'` + "\n" +
 		`$host.UI.RawUI.WindowTitle = 'WinCryptSSHAgent - Security Key Download'` + "\n" +
@@ -201,13 +221,9 @@ func LaunchSKDownloadElevated() error {
 		`Write-Host ""` + "\n" +
 		`if ($code -ne 0) { Write-Host "Download did not complete (exit code $code). Make sure the key is plugged in via USB, then try Download again." } else { Write-Host "Security key download finished. Press Enter to close" }` + "\n" +
 		`[Console]::ReadLine() | Out-Null` + "\n"
-	scriptPath := filepath.Join(os.TempDir(), "wincrypt-sk-download.ps1")
-	if err := os.WriteFile(scriptPath, []byte(script), 0o644); err != nil {
-		return err
-	}
 	verbPtr, _ := syscall.UTF16PtrFromString("runas")
 	exePtr, _ := windows.UTF16PtrFromString(powershellExe())
-	argsPtr, _ := windows.UTF16PtrFromString(`-NoProfile -ExecutionPolicy Bypass -File "` + scriptPath + `"`)
+	argsPtr, _ := windows.UTF16PtrFromString(`-NoProfile -ExecutionPolicy Bypass -EncodedCommand ` + powershellEncodedCommand(script))
 	cwdPtr, _ := syscall.UTF16PtrFromString(sshDir())
 	return windows.ShellExecute(0, verbPtr, exePtr, argsPtr, cwdPtr, 1) // SW_SHOWNORMAL
 }
@@ -228,6 +244,7 @@ func DownloadSKKeysViaElevatedConsole() ([]SKHandleFile, error) {
 
 	deadline := startedAt.Add(180 * time.Second)
 	raised := false
+	sawWindow := false
 	for {
 		if !raised {
 			raised = raiseSKDownloadWindow()
@@ -242,6 +259,19 @@ func DownloadSKKeysViaElevatedConsole() ([]SKHandleFile, error) {
 		}
 		if len(fresh) > 0 {
 			return fresh, nil
+		}
+		// The elevated window closing ends the attempt: success would have
+		// produced fresh files above, so its disappearance without them
+		// means failure (wrong PIN, cancelled UAC, no device) — finish now
+		// instead of waiting out the deadline with a stale in-progress
+		// state blocking the next Download click.
+		windowOpen := findSKDownloadWindow() != 0
+		if windowOpen {
+			sawWindow = true
+		} else if sawWindow {
+			return nil, fmt.Errorf("download window closed without new keys — wrong PIN, missed touch, or no device? (see the window message)")
+		} else if time.Since(startedAt) > 30*time.Second {
+			return nil, fmt.Errorf("elevated download window did not appear — UAC declined?")
 		}
 		if time.Now().After(deadline) {
 			return nil, fmt.Errorf("security key download timed out — is a security key plugged in via USB? (UAC declined, wrong PIN, or no device; see the download window)")

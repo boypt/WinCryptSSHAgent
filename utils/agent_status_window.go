@@ -96,6 +96,9 @@ const (
 	vkEscape         = 0x1B
 	wmMouseWheel     = 0x020A
 	wmTimer          = 0x0113
+	tpmReturnCmd     = 0x0100
+	tpmBottomAlign   = 0x0020
+	mfString         = 0x0000
 	wmDestroy        = 0x0002
 	wmCommand        = 0x0111
 	wmVScroll        = 0x0115
@@ -198,6 +201,12 @@ var (
 	procStatusDrawText            = moduser32.NewProc("DrawTextW")
 	procStatusInvalidateRect      = moduser32.NewProc("InvalidateRect")
 	procStatusSetTimer            = moduser32.NewProc("SetTimer")
+	procStatusCreatePopupMenu     = moduser32.NewProc("CreatePopupMenu")
+	procStatusAppendMenuW         = moduser32.NewProc("AppendMenuW")
+	procStatusTrackPopupMenuEx    = moduser32.NewProc("TrackPopupMenuEx")
+	procStatusDestroyMenu         = moduser32.NewProc("DestroyMenu")
+	procStatusGetWindowRect       = moduser32.NewProc("GetWindowRect")
+	procStatusGetDlgItem          = moduser32.NewProc("GetDlgItem")
 	procStatusPostQuitMessage     = moduser32.NewProc("PostQuitMessage")
 	procStatusCreateFontIndirectW = statusGDI32.NewProc("CreateFontIndirectW")
 	procStatusDeleteObject        = statusGDI32.NewProc("DeleteObject")
@@ -293,12 +302,22 @@ func createAgentStatusTooltips(hwnd, instance, font uintptr, rows []AgentStatusR
 	return tooltip, tooltipTexts
 }
 
+// RowWindowMenuItem is one entry of a RowWindowButton's popup submenu; the
+// selected item's ID is reported through RowListWindow.OnSetup.
+type RowWindowMenuItem struct {
+	ID    int
+	Label string
+}
+
 // RowWindowButton is an extra action button at the bottom of a row-list
 // window; clicks are reported through RowListWindow.OnSetup with Button.ID.
+// When Menu is non-empty, clicking shows a popup menu above the button and
+// the selected item's ID is reported instead.
 type RowWindowButton struct {
 	ID    int
 	Label string
 	Width int // 0 defaults to 140
+	Menu  []RowWindowMenuItem
 }
 
 // RowListWindow describes a native Win32 row-list window: painted rows with a
@@ -317,6 +336,30 @@ type RowListWindow struct {
 	// OnTimer, when set, fires every 500ms on the window loop thread; it
 	// returns refreshed rows, a footer message, and whether anything changed.
 	OnTimer func() ([]AgentStatusRow, string, bool)
+}
+
+// showButtonMenu pops up the submenu for a bottom button above the button
+// and returns the selected item ID (0 when cancelled).
+func showButtonMenu(hwnd, controlID uintptr, items []RowWindowMenuItem) int {
+	var rect statusRect
+	if btnHwnd, _, _ := procStatusGetDlgItem.Call(hwnd, controlID); btnHwnd != 0 {
+		procStatusGetWindowRect.Call(btnHwnd, uintptr(unsafe.Pointer(&rect)))
+	}
+	menu, _, _ := procStatusCreatePopupMenu.Call()
+	if menu == 0 {
+		return 0
+	}
+	defer procStatusDestroyMenu.Call(menu)
+	for _, item := range items {
+		labelPtr, err := windows.UTF16PtrFromString(item.Label)
+		if err != nil {
+			continue
+		}
+		procStatusAppendMenuW.Call(menu, mfString, uintptr(item.ID), uintptr(unsafe.Pointer(labelPtr)))
+	}
+	selected, _, _ := procStatusTrackPopupMenuEx.Call(
+		menu, tpmReturnCmd|tpmBottomAlign, uintptr(rect.left), uintptr(rect.top), hwnd, 0)
+	return int(selected)
 }
 
 // ShowRowListWindow displays a native Win32 row-list window. It uses only
@@ -571,6 +614,7 @@ func ShowRowListWindow(cfg RowListWindow) error {
 	checkControlRows := make(map[uintptr]int, len(rows)) // controlID -> row index
 	checkBoxes := make(map[int]uintptr, len(rows))       // row index -> checkbox hwnd
 	setupButtons := make(map[int]uintptr, len(rows))     // row index -> Setup button hwnd
+	buttonMenus := make(map[uintptr][]RowWindowMenuItem) // controlID -> popup submenu items
 	pendingSetupID := 0
 	pendingCheckRow := 0
 	pendingCheckID := 0
@@ -637,6 +681,12 @@ func ShowRowListWindow(cfg RowListWindow) error {
 				return 0
 			}
 			if setupID, ok := setupControlIDs[controlID]; ok {
+				if menu, isMenu := buttonMenus[controlID]; isMenu {
+					if itemID := showButtonMenu(hwnd, controlID, menu); itemID != 0 {
+						pendingSetupID = itemID
+					}
+					return 0
+				}
 				pendingSetupID = setupID
 				return 0
 			}
@@ -909,6 +959,9 @@ func ShowRowListWindow(cfg RowListWindow) error {
 		}
 		controlID := uintptr(1000 + i)
 		setupControlIDs[controlID] = button.ID
+		if len(button.Menu) > 0 {
+			buttonMenus[controlID] = button.Menu
+		}
 		if err := createButton(button.Label, nextButtonX, buttonY, width, 28, controlID, -1); err != nil {
 			return fmt.Errorf("create %s button: %w", button.Label, err)
 		}
