@@ -1,5 +1,17 @@
 # Changelog
 
+## v1.4.1
+
+### Highlights
+
+- Polished UI copy and reading experience: consistent window and menu naming, clearer Settings descriptions, prompts, and documentation wording.
+- Improved key management: blocked keys that are no longer present can now be restored individually.
+- Improved window experience: multiple management windows can stay open at the same time, and list windows close with the Escape key.
+
+### Notes
+
+- README and tutorial documentation reorganized for clarity.
+
 ## v1.4.0
 
 ### Compatibility
