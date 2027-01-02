@@ -146,7 +146,19 @@ func ReadSKPublicKey(handlePath string) (string, error) {
 // PowerShell window running ssh-keygen -K in ~/.ssh and polls the directory
 // for the resulting handle files.
 
+// powershellExe locates the newest available PowerShell host: pwsh 7+
+// first (PATH, then its default install location), falling back to the
+// inbox Windows PowerShell 5.1.
 func powershellExe() string {
+	if p, err := exec.LookPath("pwsh.exe"); err == nil {
+		return p
+	}
+	if pf := os.Getenv("ProgramFiles"); pf != "" {
+		candidate := filepath.Join(pf, "PowerShell", "7", "pwsh.exe")
+		if _, err := os.Stat(candidate); err == nil {
+			return candidate
+		}
+	}
 	if windir := os.Getenv("WINDIR"); windir != "" {
 		return filepath.Join(windir, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
 	}
