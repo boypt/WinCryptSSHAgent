@@ -75,6 +75,37 @@ func TypeDisplay(keyType string) string {
 	return strings.ToUpper(strings.TrimPrefix(keyType, "ssh-"))
 }
 
+// CleanPubkeyLines trims whitespace from each line and drops empty ones.
+func CleanPubkeyLines(lines []string) []string {
+	cleaned := make([]string, 0, len(lines))
+	for _, line := range lines {
+		if line = strings.TrimSpace(line); line != "" {
+			cleaned = append(cleaned, line)
+		}
+	}
+	return cleaned
+}
+
+// PubkeysText joins public-key lines for the clipboard, one per line.
+func PubkeysText(lines []string) string {
+	return strings.Join(CleanPubkeyLines(lines), "\n")
+}
+
+// AuthorizedKeysSnippet returns a shell snippet that appends the given
+// public keys to ~/.ssh/authorized_keys on a remote host, creating the
+// directory and file with safe permissions. It returns "" when there are
+// no keys to copy.
+func AuthorizedKeysSnippet(lines []string) string {
+	cleaned := CleanPubkeyLines(lines)
+	if len(cleaned) == 0 {
+		return ""
+	}
+	return "mkdir -pm700 ~/.ssh;_F=~/.ssh/authorized_keys;echo>>$_F;cat >> $_F << 'EOF'\n" +
+		strings.Join(cleaned, "\n") + "\n" +
+		"EOF\n" +
+		"chmod 600 $_F;unset _F;\n"
+}
+
 // FingerprintDisplay shortens a standard SHA-256 fingerprint while keeping its ends visible.
 func FingerprintDisplay(fingerprint string) string {
 	if len(fingerprint) < 34 {

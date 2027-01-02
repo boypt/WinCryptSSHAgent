@@ -15,10 +15,11 @@ import (
 )
 
 const (
-	keysAddButtonID       = 9000
-	keysCopyButtonID      = 9001
-	keysRemoveAllButtonID = 9003
-	keysDownloadSKButtonID = 9004
+	keysAddButtonID         = 9000
+	keysCopyButtonID        = 9001
+	keysRemoveAllButtonID   = 9003
+	keysDownloadSKButtonID  = 9004
+	keysCopySnippetButtonID = 9005
 )
 
 type PubKeyView struct {
@@ -193,7 +194,7 @@ func (s *PubKeyView) showKeysWindow() {
 				msg = "Key added."
 			}
 			return rows, msg
-		case keysCopyButtonID:
+		case keysCopyButtonID, keysCopySnippetButtonID:
 			var lines []string
 			for _, k := range current {
 				if k.Enabled {
@@ -207,10 +208,17 @@ func (s *PubKeyView) showKeysWindow() {
 					}
 				}
 			}
+			lines = keydisplay.CleanPubkeyLines(lines)
 			if len(lines) == 0 {
 				return toRows(current), "No public keys to copy."
 			}
-			if err := utils.SetClipBoard(strings.Join(lines, "\n")); err != nil {
+			if id == keysCopySnippetButtonID {
+				if err := utils.SetClipBoard(keydisplay.AuthorizedKeysSnippet(lines)); err != nil {
+					return toRows(current), "Clipboard error: " + err.Error()
+				}
+				return toRows(current), fmt.Sprintf("Copied authorized_keys install snippet for %d public key(s).", len(lines))
+			}
+			if err := utils.SetClipBoard(keydisplay.PubkeysText(lines)); err != nil {
 				return toRows(current), "Clipboard error: " + err.Error()
 			}
 			return toRows(current), fmt.Sprintf("Copied %d public key(s).", len(lines))
@@ -245,7 +253,10 @@ func (s *PubKeyView) showKeysWindow() {
 			{ID: keysDownloadSKButtonID, Label: "From Security Key (USB)"},
 		}},
 		{ID: keysRemoveAllButtonID, Label: "Remove All", Width: 110},
-		{ID: keysCopyButtonID, Label: "Copy Pubkeys", Width: 130},
+		{ID: keysCopyButtonID, Label: "Copy Pubkeys", Width: 130, Menu: []utils.RowWindowMenuItem{
+			{ID: keysCopyButtonID, Label: "Plain keys"},
+			{ID: keysCopySnippetButtonID, Label: "Snippet"},
+		}},
 	}
 
 	err = utils.ShowRowListWindow(utils.RowListWindow{
