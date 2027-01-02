@@ -37,10 +37,10 @@ var (
 	agentBuildHash = ""
 )
 
-// upstreamAgent forwards to the configured pipe, or automatically falls back
-// to the legacy OpenSSH pipe when this process cannot own that pipe itself.
+// upstreamAgent merges the system OpenSSH agent (when enabled) and the
+// user's custom upstream pipes, forwarding signing for keys held there.
 var (
-	upstreamAgent = sshagent.NewUpstreamAgent(app.COMPAT_NAMED_PIPE)
+	upstreamAgent = sshagent.NewMultiUpstreamAgent(app.COMPAT_NAMED_PIPE)
 	namedPipeApp  = &app.NamedPipe{Upstream: upstreamAgent}
 	wslApp        = new(app.WSL)
 	vsockApp      = new(app.VSock)
@@ -61,6 +61,8 @@ var applications = []app.Application{
 
 var (
 	installHVService        = flag.Bool("i", false, "Install Hyper-V Guest Communication Services")
+	enableOpenSSHService    = flag.Bool("openssh-service", false, "Set the Windows OpenSSH ssh-agent service to its default (manual) start type and start it (elevated helper)")
+	disableOpenSSHService   = flag.Bool("openssh-service-stop", false, "Stop the Windows OpenSSH ssh-agent service (elevated helper)")
 	disableCapi             = flag.Bool("disable-capi", false, "Disable Windows Crypto API")
 	disableCapiAutoload     = flag.Bool("disable-capi-autoload", false, "Skip automatic Windows certificate-store discovery; restore selected certificates")
 	disablePINCache         = flag.Bool("disable-pin-cache", false, "Clear the Smart Card PIN Cache after each operation")
@@ -120,6 +122,38 @@ func installService() {
 
 }
 
+// ensureOpenSSHServiceMode is the elevated helper behind the Agent Status
+// "Use system OpenSSH agent" toggle: it resets the ssh-agent service to the
+// Windows default (manual) start type and starts it, so later starts never
+// need elevation again. Like -i, it runs before the single-instance check.
+func ensureOpenSSHServiceMode() {
+	if !utils.IsAdmin() {
+		if err := utils.RunMeElevatedWithArgs("-openssh-service"); err != nil {
+			utils.MessageBox("OpenSSH Agent Service Error:", err.Error(), utils.MB_ICONERROR)
+		}
+		return
+	}
+	if err := utils.EnsureOpenSSHServiceDefaultAndStart(); err != nil {
+		log.Printf("openssh-service: %v", err)
+		utils.MessageBox("OpenSSH Agent Service Error:", err.Error(), utils.MB_ICONERROR)
+	}
+}
+
+// stopOpenSSHServiceMode is the elevated counterpart used when the system
+// source is toggled off, freeing the compatibility pipe for our listener.
+func stopOpenSSHServiceMode() {
+	if !utils.IsAdmin() {
+		if err := utils.RunMeElevatedWithArgs("-openssh-service-stop"); err != nil {
+			utils.MessageBox("OpenSSH Agent Service Error:", err.Error(), utils.MB_ICONERROR)
+		}
+		return
+	}
+	if err := utils.StopOpenSSHService(); err != nil {
+		log.Printf("openssh-service-stop: %v", err)
+		utils.MessageBox("OpenSSH Agent Service Error:", err.Error(), utils.MB_ICONERROR)
+	}
+}
+
 func initDebugLog(enabled bool) {
 	utils.DebugLogEnabled = enabled
 	if enabled {
@@ -156,6 +190,14 @@ func main() {
 		installService()
 		return
 	}
+	if *enableOpenSSHService {
+		ensureOpenSSHServiceMode()
+		return
+	}
+	if *disableOpenSSHService {
+		stopOpenSSHServiceMode()
+		return
+	}
 
 	// Single-instance protection. The -i install mode returned above and
 	// bypasses this check; otherwise, the elevated child process would be
@@ -173,9 +215,15 @@ func main() {
 		utils.MessageBox("Warning:", "WinCryptSSHAgent is already running!", utils.MB_ICONWARNING)
 		return
 	}
-	if err := upstreamAgent.ConfigurePipe(utils.LoadUpstreamPipeFromRegistry()); err != nil {
-		log.Printf("configured upstream pipe: %v", err)
+	upstreamCfg := utils.LoadUpstreamConfig()
+	upstreamAgent.SetSystemEnabled(upstreamCfg.SystemEnabled)
+	if err := upstreamAgent.SetCustomPipes(upstreamCfg.CustomPipes); err != nil {
+		log.Printf("configured custom upstream pipes: %v", err)
 	}
+	if err := utils.SaveUpstreamConfig(upstreamCfg); err != nil {
+		log.Printf("persist upstream config (migration): %v", err)
+	}
+	namedPipeApp.DisableCompat = upstreamCfg.SystemEnabled
 
 	// Confirm mode comes from the unified settings resolution (explicit
 	// flag/env > registry > default). Legacy: an explicit -confirm /

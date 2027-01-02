@@ -1,18 +1,20 @@
 package main
 
 import (
+	"fmt"
 	"log"
 
 	"github.com/buptczq/WinCryptSSHAgent/app"
-	"github.com/buptczq/WinCryptSSHAgent/sshagent"
+	"github.com/buptczq/WinCryptSSHAgent/internal/upstreamconfig"
 	"github.com/buptczq/WinCryptSSHAgent/utils"
 )
 
 // Status rows reuse app.AppId for actions backed by registered app setup handlers.
 // These IDs are for status-only actions with no corresponding app setup handler.
 const (
-	statusSetupUpstreamPipe = 1001
-	statusSetupOpenSSHPipe  = 1002
+	statusSetupCustomUpstream = 1001
+	statusSetupOpenSSHPipe    = 1002
+	statusCopyOpenSSHConfig   = 1003
 )
 
 type statusWindowResult struct {
@@ -33,8 +35,27 @@ func newAgentStatus(menu *Menu) *agentStatus {
 	}
 }
 
+func (s *agentStatus) saveUpstreamConfig() error {
+	return utils.SaveUpstreamConfig(utils.UpstreamConfig{
+		SystemEnabled: upstreamAgent.SystemEnabled(),
+		CustomPipes:   upstreamAgent.CustomPipes(),
+	})
+}
+
 func (s *agentStatus) rows() []utils.AgentStatusRow {
 	upstreamAgent.Probe()
+
+	openSSHHelp := `Compatibility endpoint: \\.\pipe\openssh-ssh-agent. WinCrypt listens here while the system-agent source below is off.`
+	openSSHName := "OpenSSH Pipe"
+	if upstreamAgent.SystemEnabled() {
+		openSSHHelp = `The system OpenSSH agent (ssh-agent service, including ssh-sk-helper for FIDO security keys) serves this pipe. WinCrypt does not listen here; it uses it as an upstream and merges its identities.`
+		openSSHName += " (as upstream)"
+	}
+
+	customHelp := `Custom upstream agents by named pipe (any other SSH agent). Separate multiple pipes with spaces or commas in Setup. Identities are merged with local keys; local keys take priority, and signing is forwarded only for keys not held locally.`
+	if pipes := upstreamAgent.CustomPipes(); len(pipes) > 0 {
+		customHelp += "\n\nConfigured:\n" + upstreamconfig.FormatPipeList(pipes)
+	}
 
 	return []utils.AgentStatusRow{
 		{
@@ -45,11 +66,14 @@ func (s *agentStatus) rows() []utils.AgentStatusRow {
 			HelpText: `Primary Windows named-pipe endpoint: \\.\pipe\wincrypt-ssh-agent. Windows SSH clients use SSH_AUTH_SOCK to select it.`,
 		},
 		{
-			Name:     "OpenSSH Pipe",
-			Status:   namedPipeApp.EndpointStatus(app.COMPAT_NAMED_PIPE),
-			Detail:   app.COMPAT_NAMED_PIPE,
-			SetupID:  statusSetupOpenSSHPipe,
-			HelpText: `Compatibility endpoint: \\.\pipe\openssh-ssh-agent. WinCrypt listens here only when it is free; when no custom upstream is configured, an agent already owning this pipe is used automatically.`,
+			Name:       openSSHName,
+			Status:     namedPipeApp.EndpointStatus(app.COMPAT_NAMED_PIPE),
+			Detail:     app.COMPAT_NAMED_PIPE,
+			SetupID:    statusSetupOpenSSHPipe,
+			CheckBox:   true,
+			CheckLabel: "Use System",
+			Checked:    upstreamAgent.SystemEnabled(),
+			HelpText:   openSSHHelp,
 		},
 		{
 			Name:     "WSL1 Agent",
@@ -85,11 +109,11 @@ func (s *agentStatus) rows() []utils.AgentStatusRow {
 			HelpText: `Implements XShell's Xagent protocol. A hidden window advertises a per-launch cookie and localhost TCP port for XShell clients.`,
 		},
 		{
-			Name:       "Upstream Agent",
-			Status:     upstreamAgent.Status(),
-			Detail:     upstreamAgent.Target(),
-			SetupID:    statusSetupUpstreamPipe,
-			HelpText:   `Optional external SSH agent. Identities are merged with local keys; local keys take priority, and signing is forwarded only for keys not held locally. The configured named pipe is shown beside this row.`,
+			Name:       "Custom Upstream",
+			Status:     upstreamAgent.CustomStatus(),
+			Detail:     upstreamconfig.DetailText(upstreamAgent.CustomPipes()),
+			SetupID:    statusSetupCustomUpstream,
+			HelpText:   customHelp,
 			GroupBreak: true,
 		},
 	}
@@ -104,9 +128,9 @@ func (s *agentStatus) appSetupID(id app.AppId) int {
 
 func (s *agentStatus) setup(id int) []utils.AgentStatusRow {
 	switch id {
-	case statusSetupUpstreamPipe:
-		s.setupUpstreamPipe()
-	case statusSetupOpenSSHPipe:
+	case statusSetupCustomUpstream:
+		s.setupCustomUpstream()
+	case statusCopyOpenSSHConfig:
 		s.setupOpenSSHPipe()
 	default:
 		if handler := s.menu.SetupHandler(app.AppId(id)); handler != nil {
@@ -116,9 +140,49 @@ func (s *agentStatus) setup(id int) []utils.AgentStatusRow {
 	return s.rows()
 }
 
-func (s *agentStatus) setupUpstreamPipe() {
-	current := upstreamAgent.ConfiguredPipe()
-	path, accepted, err := utils.PromptUpstreamPipe(current)
+// onCheck handles the OpenSSH Pipe row's "System" checkbox: enabling points
+// the upstream at the native ssh-agent service (reset to the Windows default
+// manual start, elevated once) and drops our compatibility listener so the
+// service can bind the pipe; disabling only turns the source off and leaves
+// the service configuration untouched.
+func (s *agentStatus) onCheck(id int, checked bool) ([]utils.AgentStatusRow, string) {
+	if id != statusSetupOpenSSHPipe {
+		return s.rows(), ""
+	}
+	if checked {
+		namedPipeApp.StopCompatListener()
+		upstreamAgent.SetOwnedPipes(namedPipeApp.OwnedPipes())
+		if err := utils.EnsureOpenSSHServiceElevated(); err != nil {
+			return s.rows(), "Could not start the system OpenSSH agent: " + err.Error()
+		}
+		upstreamAgent.SetSystemEnabled(true)
+		if err := s.saveUpstreamConfig(); err != nil {
+			upstreamAgent.SetSystemEnabled(false)
+			return s.rows(), "Save failed: " + err.Error()
+		}
+		upstreamAgent.Probe()
+		return s.rows(), "System OpenSSH agent enabled (default manual start). Its identities, including FIDO security keys via ssh-sk-helper, are used as the system upstream."
+	}
+	upstreamAgent.SetSystemEnabled(false)
+	if err := s.saveUpstreamConfig(); err != nil {
+		upstreamAgent.SetSystemEnabled(true)
+		return s.rows(), "Save failed: " + err.Error()
+	}
+	// Restore the original state: stop the native service (elevated when it
+	// is running) and take the compatibility pipe back.
+	if err := utils.StopOpenSSHServiceElevated(); err != nil {
+		return s.rows(), "System OpenSSH agent source disabled, but the ssh-agent service could not be stopped: " + err.Error()
+	}
+	if namedPipeApp.ListenCompat() {
+		upstreamAgent.SetOwnedPipes(namedPipeApp.OwnedPipes())
+		return s.rows(), "System OpenSSH agent source disabled. WinCryptSSHAgent is listening on the compatibility pipe again; the ssh-agent service is left at its default start type."
+	}
+	return s.rows(), "System OpenSSH agent source disabled. Could not re-take the compatibility pipe (the native service may still own it); restart WinCryptSSHAgent to retry."
+}
+
+func (s *agentStatus) setupCustomUpstream() {
+	current := upstreamAgent.CustomPipes()
+	input, accepted, err := utils.PromptUpstreamPipe(upstreamconfig.FormatPipeList(current))
 	if err != nil {
 		utils.MessageBoxForeground("Upstream Setup Error:", err.Error(), utils.MB_ICONERROR)
 		return
@@ -126,18 +190,23 @@ func (s *agentStatus) setupUpstreamPipe() {
 	if !accepted {
 		return
 	}
-	path, err = sshagent.NormalizeUpstreamPipePath(path)
+	pipes, err := upstreamconfig.ParsePipeList(input)
 	if err != nil {
 		utils.MessageBoxForeground("Invalid Pipe:", err.Error(), utils.MB_ICONWARNING)
 		return
 	}
-	if err := upstreamAgent.ConfigurePipe(path); err != nil {
-		_ = upstreamAgent.ConfigurePipe(current)
+	for _, p := range pipes {
+		if upstreamAgent.OwnsPipe(p) {
+			utils.MessageBoxForeground("Invalid Pipe:", fmt.Sprintf("the pipe %s is already owned by WinCryptSSHAgent", p), utils.MB_ICONWARNING)
+			return
+		}
+	}
+	if err := upstreamAgent.SetCustomPipes(pipes); err != nil {
 		utils.MessageBoxForeground("Invalid Pipe:", err.Error(), utils.MB_ICONWARNING)
 		return
 	}
-	if err := utils.SaveUpstreamPipeToRegistry(path); err != nil {
-		_ = upstreamAgent.ConfigurePipe(current)
+	if err := s.saveUpstreamConfig(); err != nil {
+		_ = upstreamAgent.SetCustomPipes(current)
 		utils.MessageBoxForeground("Upstream Setup Error:", err.Error(), utils.MB_ICONERROR)
 	}
 }
@@ -179,11 +248,18 @@ func (s *agentStatus) show() {
 	s.windowOpen = true
 	go func() {
 		rows := s.rows()
-		err := utils.ShowAgentStatusWindow(
-			"Agent Status",
-			rows,
-			s.setup,
-		)
+		err := utils.ShowRowListWindow(utils.RowListWindow{
+			Title:   "Agent Status",
+			Headers: []string{"Agent", "Status", "Setup"},
+			Rows:    rows,
+			Buttons: []utils.RowWindowButton{
+				{ID: statusCopyOpenSSHConfig, Label: "Copy OpenSSH Config", Width: 170},
+			},
+			OnSetup: func(id int) ([]utils.AgentStatusRow, string) {
+				return s.setup(id), ""
+			},
+			OnCheck: s.onCheck,
+		})
 		s.results <- statusWindowResult{rows: rows, err: err}
 	}()
 }

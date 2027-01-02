@@ -23,8 +23,9 @@ var (
 	procPipeGetWindowText       = moduser32.NewProc("GetWindowTextW")
 )
 
-// PromptUpstreamPipe displays the upstream named-pipe setup form. Saving an
-// empty value selects the automatic legacy-pipe fallback.
+// PromptUpstreamPipe displays the custom-upstream setup form. The input
+// accepts one or more named pipes separated by spaces or commas; saving an
+// empty value clears the custom list.
 func PromptUpstreamPipe(current string) (string, bool, error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -71,7 +72,7 @@ func PromptUpstreamPipe(current string) (string, bool, error) {
 			)
 		}
 		draw("Named pipe path", 18, 0)
-		draw(`Example: \\.\pipe\my-agent. Leave blank or choose Use Default for automatic fallback.`, 45, colorNeutral)
+		draw(`Example: \\.\pipe\my-agent. Separate multiple pipes with spaces or commas.`, 45, colorNeutral)
 		procStatusSelectObject.Call(hdc, oldFont)
 	}
 
@@ -214,7 +215,7 @@ func PromptUpstreamPipe(current string) (string, bool, error) {
 		id       uintptr
 	}{
 		{text: "Save", x: 330, width: 80, id: 1},
-		{text: "Use Default", x: 420, width: 100, id: 2},
+		{text: "Clear", x: 420, width: 100, id: 2},
 		{text: "Cancel", x: 530, width: 60, id: 3},
 	} {
 		control, err := createControl("BUTTON", button.text, 0, buttonStyle, button.x, 145, button.width, 30, button.id)

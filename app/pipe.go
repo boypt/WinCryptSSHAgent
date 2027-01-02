@@ -16,7 +16,20 @@ type NamedPipe struct {
 	mu       sync.RWMutex
 	primary  pipeStatus
 	compat   pipeStatus
-	Upstream *sshagent.UpstreamAgent
+	Upstream *sshagent.MultiUpstreamAgent
+	// DisableCompat skips listening on the compatibility pipe entirely;
+	// set from config before Run when the system OpenSSH agent owns it.
+	DisableCompat bool
+
+	compatListener net.Listener
+
+	// Runtime state captured by Run so the compatibility listener can be
+	// dropped and re-created at runtime (system-agent toggle).
+	ctx         context.Context
+	handler     func(conn io.ReadWriteCloser)
+	handlerWG   *sync.WaitGroup
+	listenerWG  *sync.WaitGroup
+	shuttingDown bool
 }
 
 type pipeStatus struct {
@@ -38,17 +51,19 @@ func (s *NamedPipe) Run(ctx context.Context, handler func(conn io.ReadWriteClose
 	}
 	s.setEndpointStatus(NAMED_PIPE, primaryListener != nil)
 
-	compatListener, compatErr := winio.ListenPipe(COMPAT_NAMED_PIPE, &winio.PipeConfig{})
-	if compatErr == nil {
+	var compatListener net.Listener
+	if !s.DisableCompat {
+		compatListener, _ = winio.ListenPipe(COMPAT_NAMED_PIPE, &winio.PipeConfig{})
+	}
+	if compatListener != nil {
 		listeners = append(listeners, namedPipeListener{name: COMPAT_NAMED_PIPE, listener: compatListener})
+		s.mu.Lock()
+		s.compatListener = compatListener
+		s.mu.Unlock()
 	}
 	s.setEndpointStatus(COMPAT_NAMED_PIPE, compatListener != nil)
 	if s.Upstream != nil {
-		ownedPipes := make([]string, 0, len(listeners))
-		for _, listener := range listeners {
-			ownedPipes = append(ownedPipes, listener.name)
-		}
-		s.Upstream.ConfigureRuntime(compatErr != nil, ownedPipes)
+		s.Upstream.SetOwnedPipes(s.OwnedPipes())
 	}
 
 	if primaryErr != nil && len(listeners) == 0 {
@@ -57,6 +72,12 @@ func (s *NamedPipe) Run(ctx context.Context, handler func(conn io.ReadWriteClose
 
 	handlerWG := new(sync.WaitGroup)
 	listenerWG := new(sync.WaitGroup)
+	s.mu.Lock()
+	s.ctx = ctx
+	s.handler = handler
+	s.handlerWG = handlerWG
+	s.listenerWG = listenerWG
+	s.mu.Unlock()
 	for _, pipe := range listeners {
 		listenerWG.Add(1)
 		go func(pipe namedPipeListener) {
@@ -74,8 +95,26 @@ func (s *NamedPipe) Run(ctx context.Context, handler func(conn io.ReadWriteClose
 	}
 
 	<-ctx.Done()
+	s.mu.Lock()
+	s.shuttingDown = true
+	dynamicCompat := s.compatListener
+	s.mu.Unlock()
 	for _, pipe := range listeners {
 		_ = pipe.listener.Close()
+	}
+	if dynamicCompat != nil {
+		// Compatibility listener (re)created at runtime is not in the
+		// original slice; close it so its serve goroutine exits.
+		alreadyClosed := false
+		for _, pipe := range listeners {
+			if pipe.listener == dynamicCompat {
+				alreadyClosed = true
+				break
+			}
+		}
+		if !alreadyClosed {
+			_ = dynamicCompat.Close()
+		}
 	}
 	listenerWG.Wait()
 	handlerWG.Wait()
@@ -159,6 +198,69 @@ func (s *NamedPipe) activeEndpoint() string {
 	return ""
 }
 
+// OwnedPipes lists the pipes this process currently listens on.
+func (s *NamedPipe) OwnedPipes() []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out []string
+	if s.primary.listening {
+		out = append(out, NAMED_PIPE)
+	}
+	if s.compatListener != nil {
+		out = append(out, COMPAT_NAMED_PIPE)
+	}
+	return out
+}
+
+// StopCompatListener closes the compatibility listener (if any) so the
+// system OpenSSH agent can bind the pipe natively. The serve goroutine
+// exits on Accept error and updates the endpoint status.
+func (s *NamedPipe) StopCompatListener() bool {
+	s.mu.Lock()
+	listener := s.compatListener
+	s.compatListener = nil
+	s.mu.Unlock()
+	if listener == nil {
+		return false
+	}
+	_ = listener.Close()
+	return true
+}
+
+// ListenCompat (re)creates the compatibility listener at runtime, restoring
+// the pre-toggle state once the system agent no longer owns the pipe. It
+// reports false when already listening, shutting down, or the pipe is taken.
+func (s *NamedPipe) ListenCompat() bool {
+	s.mu.Lock()
+	if s.compatListener != nil {
+		s.mu.Unlock()
+		return true
+	}
+	if s.shuttingDown || s.ctx == nil || s.ctx.Err() != nil || s.handler == nil {
+		s.mu.Unlock()
+		return false
+	}
+	listener, err := winio.ListenPipe(COMPAT_NAMED_PIPE, &winio.PipeConfig{})
+	if err != nil {
+		s.mu.Unlock()
+		return false
+	}
+	s.compatListener = listener
+	s.listenerWG.Add(1)
+	ctx, handler, handlerWG := s.ctx, s.handler, s.handlerWG
+	s.mu.Unlock()
+
+	s.setEndpointStatus(COMPAT_NAMED_PIPE, true)
+	if s.Upstream != nil {
+		s.Upstream.SetOwnedPipes(s.OwnedPipes())
+	}
+	go func() {
+		defer s.listenerWG.Done()
+		s.serve(ctx, namedPipeListener{name: COMPAT_NAMED_PIPE, listener: listener}, handler, handlerWG)
+	}()
+	return true
+}
+
 func (s *NamedPipe) EndpointStatus(endpoint string) string {
 	s.mu.RLock()
 	var status pipeStatus
@@ -170,14 +272,17 @@ func (s *NamedPipe) EndpointStatus(endpoint string) string {
 	}
 	s.mu.RUnlock()
 
-	if !status.listening && endpoint == COMPAT_NAMED_PIPE && s.Upstream != nil && s.Upstream.Available() {
+	if status.listening {
 		return "Listening"
+	}
+	if endpoint == COMPAT_NAMED_PIPE && s.Upstream != nil && s.Upstream.SystemEnabled() {
+		if s.Upstream.SystemAvailable() {
+			return "System · Available"
+		}
+		return "System · Unavailable"
 	}
 	if !status.attempted {
 		return "Starting"
-	}
-	if status.listening {
-		return "Listening"
 	}
 	return "Unavailable"
 }

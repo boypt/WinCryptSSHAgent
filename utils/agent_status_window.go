@@ -124,6 +124,8 @@ const (
 	dtSingleLine     = 0x00000020
 	dtVCenter        = 0x00000004
 	dtEndEllipsis    = 0x00008000
+	dtWordBreak      = 0x00000010
+	dtNoPrefix       = 0x00000100
 )
 
 type statusRect struct {
@@ -346,6 +348,14 @@ func ShowRowListWindow(cfg RowListWindow) error {
 		rowStart    = 62 - layoutShift
 		rowHeight   = 44
 	)
+	// rowHeightOf grows rows whose Detail carries multiple lines (one pipe
+	// per line for the custom-upstream row).
+	rowHeightOf := func(r AgentStatusRow) int {
+		if lines := strings.Count(r.Detail, "\n") + 1; lines > 1 {
+			return rowHeight + (lines-1)*16
+		}
+		return rowHeight
+	}
 	computeTops := func(rs []AgentStatusRow, offset int) []int {
 		tops := make([]int, len(rs))
 		next := rowStart
@@ -354,7 +364,7 @@ func ShowRowListWindow(cfg RowListWindow) error {
 				next += 12
 			}
 			tops[i] = next
-			next += rowHeight
+			next += rowHeightOf(r)
 		}
 		if offset > 0 && offset < len(tops) {
 			base := tops[offset]
@@ -373,7 +383,7 @@ func ShowRowListWindow(cfg RowListWindow) error {
 		tops := computeTops(rows, 0)
 		contentBottom := rowStart
 		if len(tops) > 0 {
-			contentBottom = tops[len(tops)-1] + rowHeight
+			contentBottom = tops[len(tops)-1] + rowHeightOf(rows[len(rows)-1])
 		}
 		windowHeight = contentBottom + 128 + layoutShift
 		if cap := int(screenHeight) * 9 / 10; windowHeight > cap {
@@ -433,6 +443,26 @@ func ShowRowListWindow(cfg RowListWindow) error {
 			dtSingleLine|dtVCenter|dtEndEllipsis,
 		)
 	}
+	drawTextMulti := func(hdc uintptr, text string, x, y, width, height int, color uintptr) {
+		textPtr, err := syscall.UTF16PtrFromString(text)
+		if err != nil {
+			return
+		}
+		rect := statusRect{
+			left:   int32(x),
+			top:    int32(y),
+			right:  int32(x + width),
+			bottom: int32(y + height),
+		}
+		procStatusSetTextColor.Call(hdc, color)
+		procStatusDrawText.Call(
+			hdc,
+			uintptr(unsafe.Pointer(textPtr)),
+			uintptr(^uint32(0)),
+			uintptr(unsafe.Pointer(&rect)),
+			dtWordBreak|dtNoPrefix,
+		)
+	}
 	paint := func(hwnd uintptr) {
 		var ps statusPaintStruct
 		hdc, _, _ := procStatusBeginPaint.Call(hwnd, uintptr(unsafe.Pointer(&ps)))
@@ -461,7 +491,7 @@ func ShowRowListWindow(cfg RowListWindow) error {
 		rowTops := computeTops(rows, scrollOffset)
 		nextTop := rowStart
 		if len(rowTops) > 0 {
-			nextTop = rowTops[len(rowTops)-1] + rowHeight
+			nextTop = rowTops[len(rowTops)-1] + rowHeightOf(rows[len(rows)-1])
 		}
 		for i, row := range rows {
 			if i < scrollOffset {
@@ -477,7 +507,11 @@ func ShowRowListWindow(cfg RowListWindow) error {
 				if detailFont != 0 {
 					procStatusSelectObject.Call(hdc, detailFont)
 				}
-				drawText(hdc, row.Detail, 42, top+20, 300, 18, colorNeutral)
+				if lines := strings.Count(row.Detail, "\n") + 1; lines > 1 {
+					drawTextMulti(hdc, row.Detail, 42, top+20, 300, lines*16, colorNeutral)
+				} else {
+					drawText(hdc, row.Detail, 42, top+20, 300, 18, colorNeutral)
+				}
 				if detailFont != 0 {
 					procStatusSelectObject.Call(hdc, font)
 				}
@@ -489,9 +523,9 @@ func ShowRowListWindow(cfg RowListWindow) error {
 			drawText(hdc, row.Name, 30, nameY, 300, 23, nameColor)
 			color := uintptr(colorNeutral)
 			switch {
-			case row.Status == "Listening" || row.Status == "Available" || strings.HasSuffix(row.Status, "Loaded"):
+			case row.Status == "Listening" || row.Status == "Available" || strings.HasSuffix(row.Status, "· Available") || strings.HasSuffix(row.Status, "Loaded"):
 				color = colorListening
-			case row.Status == "Unavailable" || strings.HasSuffix(row.Status, "Blocked"):
+			case row.Status == "Unavailable" || strings.HasSuffix(row.Status, "· Unavailable") || strings.HasSuffix(row.Status, "Blocked"):
 				color = colorUnavailable
 			}
 			if source, state, found := strings.Cut(row.Status, " · "); found {
@@ -506,7 +540,7 @@ func ShowRowListWindow(cfg RowListWindow) error {
 				// Uniform separator just below the row's text block; the
 				// previous +35/+49 split struck through Detail lines of
 				// rows not followed by a group break.
-				lineTop := top + 39
+				lineTop := top + rowHeightOf(row) - 5
 				line := statusRect{
 					left:   28,
 					top:    int32(lineTop),
@@ -820,7 +854,7 @@ func ShowRowListWindow(cfg RowListWindow) error {
 		for i, row := range rows {
 			if row.CheckBox {
 				if _, ok := checkBoxes[i]; !ok {
-					if err := createCheckBox(row.CheckLabel, 550, tops[i]+6, 82, 28, row.Checked, i); err != nil {
+					if err := createCheckBox(row.CheckLabel, 550, tops[i]+6, 100, 28, row.Checked, i); err != nil {
 						return fmt.Errorf("create %s checkbox: %w", row.Name, err)
 					}
 				}
@@ -1025,7 +1059,8 @@ func FormatAgentStatusRows(rows []AgentStatusRow) string {
 		}
 		fmt.Fprintf(&b, "%s: %s", row.Name, row.Status)
 		if row.Detail != "" {
-			fmt.Fprintf(&b, " (%s)", row.Detail)
+			detail := strings.ReplaceAll(strings.ReplaceAll(row.Detail, "\r\n", ", "), "\n", ", ")
+			fmt.Fprintf(&b, " (%s)", detail)
 		}
 	}
 	return b.String()

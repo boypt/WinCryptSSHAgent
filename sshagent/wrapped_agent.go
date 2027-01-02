@@ -18,10 +18,10 @@ var ErrKeyNotFound = errors.New("not found")
 
 type WrappedAgent struct {
 	agents   []agent.Agent
-	upstream *UpstreamAgent
+	upstream *MultiUpstreamAgent
 }
 
-func NewWrappedAgent(defaultAgent agent.Agent, others []agent.Agent, upstream *UpstreamAgent) *WrappedAgent {
+func NewWrappedAgent(defaultAgent agent.Agent, others []agent.Agent, upstream *MultiUpstreamAgent) *WrappedAgent {
 	agents := []agent.Agent{defaultAgent}
 	agents = append(agents, others...)
 
