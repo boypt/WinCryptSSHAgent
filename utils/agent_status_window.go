@@ -40,6 +40,8 @@ const (
 	bmSetCheck       = 0x00F1
 	bstChecked       = 1
 	wmClose          = 0x0010
+	wmKeyDown        = 0x0100
+	vkEscape         = 0x1B
 	wmMouseWheel     = 0x020A
 	wmDestroy        = 0x0002
 	wmCommand        = 0x0111
@@ -128,6 +130,7 @@ var (
 	statusGDI32                   = syscall.NewLazyDLL("gdi32.dll")
 	procStatusGetSysColorBrush    = moduser32.NewProc("GetSysColorBrush")
 	procStatusEnableWindow        = moduser32.NewProc("EnableWindow")
+	procStatusIsChild             = moduser32.NewProc("IsChild")
 	procStatusSetWindowPos        = moduser32.NewProc("SetWindowPos")
 	procStatusShowWindow          = moduser32.NewProc("ShowWindow")
 	procStatusUpdateWindow        = moduser32.NewProc("UpdateWindow")
@@ -838,6 +841,19 @@ func ShowRowListWindow(cfg RowListWindow) error {
 				callErr = errors.New("GetMessageW failed")
 			}
 			return fmt.Errorf("status window message loop: %w", callErr)
+		}
+		if message.message == wmKeyDown && message.wParam == vkEscape {
+			target := uintptr(message.hwnd)
+			if target == hwnd {
+				pDestroyWindow.Call(hwnd)
+				continue
+			}
+			if target != 0 {
+				if isChild, _, _ := procStatusIsChild.Call(hwnd, target); isChild != 0 {
+					pDestroyWindow.Call(hwnd)
+					continue
+				}
+			}
 		}
 		pTranslateMessage.Call(uintptr(unsafe.Pointer(&message)))
 		pDispatchMessage.Call(uintptr(unsafe.Pointer(&message)))
