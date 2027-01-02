@@ -254,7 +254,7 @@ func (s *PubKeyView) showKeysWindow() {
 		}},
 		{ID: keysRemoveAllButtonID, Label: "Remove All", Width: 110},
 		{ID: keysCopyButtonID, Label: "Copy Pubkeys", Width: 130, Menu: []utils.RowWindowMenuItem{
-			{ID: keysCopyButtonID, Label: "Plain keys"},
+			{ID: keysCopyButtonID, Label: "PubKeys"},
 			{ID: keysCopySnippetButtonID, Label: "Snippet"},
 		}},
 	}

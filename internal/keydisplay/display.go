@@ -100,7 +100,7 @@ func AuthorizedKeysSnippet(lines []string) string {
 	if len(cleaned) == 0 {
 		return ""
 	}
-	return "mkdir -pm700 ~/.ssh;_F=~/.ssh/authorized_keys;echo>>$_F;cat >> $_F << 'EOF'\n" +
+	return "mkdir -pm700 $HOME/.ssh;_F=$HOME/.ssh/authorized_keys;echo>>$_F;cat >> $_F << 'EOF'\n" +
 		strings.Join(cleaned, "\n") + "\n" +
 		"EOF\n" +
 		"chmod 600 $_F;unset _F;\n"
