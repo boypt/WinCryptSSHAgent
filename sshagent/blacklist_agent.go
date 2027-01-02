@@ -2,8 +2,10 @@ package sshagent
 
 import (
 	"crypto"
+	"crypto/sha256"
 	"fmt"
 
+	"github.com/buptczq/WinCryptSSHAgent/internal/keydisplay"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 )
@@ -161,7 +163,8 @@ func (a *BlacklistAgent) ClearSavedKeys() error {
 }
 
 // ManagedKeys returns the key-management rows for the inner agent, applying
-// the pubkey blacklist. Backends without a catalog (Hyper-V guest) fall back
+// the pubkey blacklist and appending registry-blocked entries that no longer
+// match any listed key. Backends without a catalog (Hyper-V guest) fall back
 // to their plain List().
 func (a *BlacklistAgent) ManagedKeys() ([]ManagedKey, error) {
 	if managed, ok := a.inner.(interface {
@@ -181,7 +184,7 @@ func (a *BlacklistAgent) ManagedKeys() ([]ManagedKey, error) {
 			}
 			filtered = append(filtered, row)
 		}
-		return filtered, nil
+		return appendMissingBlockedRows(filtered), nil
 	}
 	keys, err := a.inner.List()
 	if err != nil {
@@ -194,5 +197,47 @@ func (a *BlacklistAgent) ManagedKeys() ([]ManagedKey, error) {
 			rows = append(rows, row)
 		}
 	}
-	return rows, nil
+	return appendMissingBlockedRows(rows), nil
+}
+
+// appendMissingBlockedRows appends registry-blocked fingerprints that are not
+// represented by any existing row, so they can be reviewed and unblocked from
+// the bottom of Key Manager without a Clear Blocked action.
+func appendMissingBlockedRows(rows []ManagedKey) []ManagedKey {
+	seenCert := make(map[[sha256.Size]byte]struct{}, len(rows))
+	seenPubkey := make(map[[sha256.Size]byte]struct{}, len(rows))
+	for _, row := range rows {
+		if row.CertFingerprint != ([sha256.Size]byte{}) {
+			seenCert[row.CertFingerprint] = struct{}{}
+		}
+		if row.PubkeyFingerprint != ([sha256.Size]byte{}) {
+			seenPubkey[row.PubkeyFingerprint] = struct{}{}
+		}
+	}
+
+	missingCert, missingPubkey := keydisplay.MissingBlockedFingerprints(
+		blockedCertificateSet(), blockedPubkeySet(), seenCert, seenPubkey)
+	for _, fp := range missingCert {
+		rows = append(rows, ManagedKey{
+			ID:              fmt.Sprintf("cert:%x", fp[:]),
+			CertFingerprint: fp,
+			Comment:         "Blocked certificate",
+			Source:          "Registry",
+			Fingerprint:     fmt.Sprintf("%X", fp[:]),
+			Blocked:         true,
+			Reason:          "No matching certificate is currently available.",
+		})
+	}
+	for _, fp := range missingPubkey {
+		rows = append(rows, ManagedKey{
+			ID:                fmt.Sprintf("pub:%x", fp[:]),
+			PubkeyFingerprint: fp,
+			Comment:           "Blocked public key",
+			Source:            "Registry",
+			Fingerprint:       keydisplay.FingerprintFromDigest(fp),
+			Blocked:           true,
+			Reason:            "No matching public key is currently available.",
+		})
+	}
+	return rows
 }

@@ -115,9 +115,11 @@ carry their real source (`Windows Cert` / `Memory` / `Upstream`). WSL2/Linux gue
   fingerprints are remembered, never private-key material.
 * **Key Manager** lists all Windows certificates (including blocked and
   EKU-ineligible ones), in-memory keys, and upstream keys. Its bottom
-  buttons are **Add Key** (import a private key), **Remove All**,
-  **Clear Blocked**, and **Copy Pubkeys** (copy the checked public-key
-  lines, e.g. for `authorized_keys`).
+  buttons are **Add Key** (import a private key), **Remove All**, and
+  **Copy Pubkeys** (copy the checked public-key lines, e.g. for
+  `authorized_keys`). Blocked entries still present in the registry but
+  not matching any listed key are shown at the bottom; checking one
+  removes that block entry.
 * **Remove All** removes keys currently held in memory and forgets saved
   file paths and certificate fingerprints. It does not delete key files
   or certificates, does not affect upstream keys, and does not clear the
@@ -139,7 +141,8 @@ Unchecking a key in **Key Manager** blocks it immediately and across
 restarts; blocked keys are neither listed nor used for signing. Row
 states are `Loaded`, `Blocked`, `Filtered` (ineligible certificate), and
 `Not loaded` (e.g. certificate not selected while auto-load is off).
-**Clear Blocked** removes both blacklists and reloads what becomes
-available. **Remove All** is different: it forgets in-memory keys and
-saved selections (file paths and certificate fingerprints) but leaves
+Blocked registry entries without a matching listed key appear at the
+bottom of the list and can be unblocked individually by checking them.
+**Remove All** is different: it forgets in-memory keys and saved
+selections (file paths and certificate fingerprints) but leaves
 blacklists and upstream keys untouched.

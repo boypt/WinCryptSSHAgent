@@ -3,6 +3,7 @@
 ## Unreleased
 
 - The key-management dialog is now consistently named **Key Manager** in the tray menu and window title (previously **Manage Keys**).
+- **Key Manager** shows registry-blocked entries that no longer match any listed key at the bottom of the list so each can be unblocked individually; the **Clear Blocked** button is removed.
 
 ## v1.4.0
 

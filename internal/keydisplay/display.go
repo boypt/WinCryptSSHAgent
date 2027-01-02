@@ -1,6 +1,12 @@
 package keydisplay
 
-import "strings"
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
+	"sort"
+	"strings"
+)
 
 // SourceHelp returns the explanatory tooltip text for a key source.
 func SourceHelp(source string) string {
@@ -13,9 +19,41 @@ func SourceHelp(source string) string {
 		return "Forwarded from another SSH agent."
 	case "Hyper-V Host":
 		return "Provided by the Hyper-V host agent."
+	case "Registry":
+		return "Blocked entry stored in the registry for a key that is not currently listed."
 	default:
 		return source
 	}
+}
+
+// FingerprintFromDigest formats a SHA-256 digest as an SSH SHA256 fingerprint.
+func FingerprintFromDigest(digest [sha256.Size]byte) string {
+	return "SHA256:" + base64.RawStdEncoding.EncodeToString(digest[:])
+}
+
+// MissingBlockedFingerprints returns blocked fingerprints that are not matched
+// by any listed row, split by certificate and public-key level and sorted for
+// stable display at the bottom of the key list.
+func MissingBlockedFingerprints(
+	blockedCert, blockedPubkey map[[sha256.Size]byte]struct{},
+	seenCert, seenPubkey map[[sha256.Size]byte]struct{},
+) (missingCert, missingPubkey [][sha256.Size]byte) {
+	missingCert = missingFingerprints(blockedCert, seenCert)
+	missingPubkey = missingFingerprints(blockedPubkey, seenPubkey)
+	return missingCert, missingPubkey
+}
+
+func missingFingerprints(blocked, seen map[[sha256.Size]byte]struct{}) [][sha256.Size]byte {
+	var missing [][sha256.Size]byte
+	for fp := range blocked {
+		if _, ok := seen[fp]; !ok {
+			missing = append(missing, fp)
+		}
+	}
+	sort.Slice(missing, func(i, j int) bool {
+		return bytes.Compare(missing[i][:], missing[j][:]) < 0
+	})
+	return missing
 }
 
 // TypeDisplay formats an SSH public-key type for compact UI display.

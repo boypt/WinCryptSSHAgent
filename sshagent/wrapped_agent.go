@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"strings"
 
 	"golang.org/x/crypto/ssh"
@@ -117,7 +116,7 @@ func (a *WrappedAgent) SetCertificateBlocked(fp [sha256.Size]byte, blocked bool)
 			return capiAgent.SetCertificateBlocked(fp, blocked)
 		}
 	}
-	return fmt.Errorf("Windows certificate-store keys are disabled")
+	return SetBlockedCertificate(fp, blocked)
 }
 
 func (a *WrappedAgent) ReloadAfterBlockedCleared() {
@@ -184,7 +183,7 @@ type ManagedKey struct {
 	CertFingerprint   [sha256.Size]byte
 	PubkeyFingerprint [sha256.Size]byte
 	Comment           string
-	Source            string // "Windows Cert", "Memory", "Upstream", or "Hyper-V Host"
+	Source            string // "Windows Cert", "Memory", "Upstream", "Hyper-V Host", or "Registry"
 	Type              string
 	Fingerprint       string // SSH SHA256 fingerprint
 	PubKeyLine        string // authorized_keys line
@@ -307,7 +306,7 @@ func (a *WrappedAgent) ManagedKeys() ([]ManagedKey, error) {
 		}
 	}
 
-	return rows, nil
+	return appendMissingBlockedRows(rows), nil
 }
 
 func (a *WrappedAgent) Extension(extensionType string, contents []byte) ([]byte, error) {

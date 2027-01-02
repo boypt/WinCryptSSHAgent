@@ -15,10 +15,9 @@ import (
 )
 
 const (
-	keysAddButtonID          = 9000
-	keysCopyButtonID         = 9001
-	keysClearBlockedButtonID = 9002
-	keysRemoveAllButtonID    = 9003
+	keysAddButtonID       = 9000
+	keysCopyButtonID      = 9001
+	keysRemoveAllButtonID = 9003
 )
 
 type PubKeyView struct {
@@ -137,8 +136,21 @@ func (s *PubKeyView) showKeysWindow() {
 		if err != nil {
 			return rows, err.Error()
 		}
-		if enabled && id <= len(current) && !current[id-1].Enabled && current[id-1].Reason != "" {
-			return rows, current[id-1].Reason
+		if enabled {
+			found := false
+			for _, k := range current {
+				if k.ID != row.ID {
+					continue
+				}
+				found = true
+				if !k.Enabled && k.Reason != "" {
+					return rows, k.Reason
+				}
+				break
+			}
+			if !found {
+				return rows, "Blocked entry removed."
+			}
 		}
 		return rows, msg
 	}
@@ -182,27 +194,6 @@ func (s *PubKeyView) showKeysWindow() {
 				return toRows(current), "Clipboard error: " + err.Error()
 			}
 			return toRows(current), fmt.Sprintf("Copied %d public key(s).", len(lines))
-		case keysClearBlockedButtonID:
-			if utils.MessageBoxForeground(
-				"Clear Blocked Keys",
-				"Remove all blocked keys from every source?\nBlocked keys will become available again.",
-				utils.MB_YESNO|utils.MB_ICONWARNING,
-			) != utils.IDYES {
-				return toRows(current), ""
-			}
-			clearer, ok := s.ag.(interface{ ClearBlockedKeys() error })
-			if !ok {
-				return toRows(current), "This agent does not support clearing blocked keys."
-			}
-			if err := clearer.ClearBlockedKeys(); err != nil {
-				rows, _ := refresh()
-				return rows, err.Error()
-			}
-			rows, msg := refresh()
-			if msg == "" {
-				msg = "All blocked keys cleared."
-			}
-			return rows, msg
 		case keysRemoveAllButtonID:
 			if utils.MessageBoxForeground(
 				"Remove All Keys",
@@ -231,14 +222,13 @@ func (s *PubKeyView) showKeysWindow() {
 	buttons := []utils.RowWindowButton{
 		{ID: keysAddButtonID, Label: "Add Key", Width: 90},
 		{ID: keysRemoveAllButtonID, Label: "Remove All", Width: 110},
-		{ID: keysClearBlockedButtonID, Label: "Clear Blocked", Width: 120},
 		{ID: keysCopyButtonID, Label: "Copy Pubkeys", Width: 130},
 	}
 
 	err = utils.ShowRowListWindow(utils.RowListWindow{
 		Title:   "Key Manager",
 		Headers: []string{"Public Key", "Source / State", "Enabled"},
-		Footer:  "Checked keys are offered to SSH servers. Uncheck a key to block it.",
+		Footer:  "Checked keys are offered to SSH servers. Uncheck to block; check a blocked entry to unblock.",
 		Rows:    toRows(current),
 		Buttons: buttons,
 		OnSetup: onSetup,
