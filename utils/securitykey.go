@@ -167,7 +167,7 @@ func powershellExe() string {
 
 // skDownloadWindowTitle is set on the elevated download console so the tray
 // can find and raise it.
-const skDownloadWindowTitle = "WinCryptSSHAgent - Security Key Download"
+const skDownloadWindowTitle = "WinCryptSSHAgent - Security Key Download (ssh-keygen -K)"
 
 var procFindWindowW = moduser32.NewProc("FindWindowW")
 
@@ -215,7 +215,7 @@ func powershellEncodedCommand(script string) string {
 // script travels as -EncodedCommand so nothing is written to disk.
 func LaunchSKDownloadElevated() error {
 	script := `$ErrorActionPreference = 'Continue'` + "\n" +
-		`$host.UI.RawUI.WindowTitle = 'WinCryptSSHAgent - Security Key Download'` + "\n" +
+		`$host.UI.RawUI.WindowTitle = 'WinCryptSSHAgent - Security Key Download (ssh-keygen -K)'` + "\n" +
 		`Add-Type -TypeDefinition @"` + "\n" +
 		`using System;` + "\n" +
 		`using System.Runtime.InteropServices;` + "\n" +
@@ -227,11 +227,13 @@ func LaunchSKDownloadElevated() error {
 		`"@` + "\n" +
 		`$hwnd = [WcsaWin32]::GetConsoleWindow()` + "\n" +
 		`if ($hwnd -ne [IntPtr]::Zero) { [void][WcsaWin32]::BringWindowToTop($hwnd); [void][WcsaWin32]::SetForegroundWindow($hwnd) }` + "\n" +
+		`Write-Host "Touch the security key when it blinks." -ForegroundColor Yellow` + "\n" +
 		`Set-Location "$env:USERPROFILE\.ssh"` + "\n" +
+		`Write-Host "Running: $env:WINDIR\System32\OpenSSH\ssh-keygen.exe -K"` + "\n" +
 		`& "$env:WINDIR\System32\OpenSSH\ssh-keygen.exe" -K` + "\n" +
 		`$code = $LASTEXITCODE` + "\n" +
 		`Write-Host ""` + "\n" +
-		`if ($code -ne 0) { Write-Host "Download did not complete (exit code $code). Make sure the key is plugged in via USB, then try Download again." } else { Write-Host "Security key download finished. Press Enter to close" }` + "\n" +
+		`if ($code -ne 0) { Write-Host "Download failed (exit code $code). Plug in the key via USB and try again." } else { Write-Host "Security key download finished. Press Enter to close" }` + "\n" +
 		`[Console]::ReadLine() | Out-Null` + "\n"
 	verbPtr, _ := syscall.UTF16PtrFromString("runas")
 	exePtr, _ := windows.UTF16PtrFromString(powershellExe())
